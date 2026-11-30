@@ -1,0 +1,25 @@
+name: day_trader_mobile
+description: "ArthOrb - India NSE & NFO Intraday Breakout Copilot for Angel One."
+publish_to: 'none'
+version: 2.0.0+2
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.6.0
+  intl: ^0.20.3
+  crypto: ^3.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/arthorb_logo.png
