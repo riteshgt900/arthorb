@@ -32,7 +32,7 @@ class RangeTunnelChart extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isTriggered
-              ? AppTheme.primaryNeon.withOpacity(0.4)
+              ? AppTheme.primaryNeon.withValues(alpha: 0.4)
               : AppTheme.surfaceBorder,
           width: 1.2,
         ),
@@ -63,7 +63,7 @@ class RangeTunnelChart extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
                   color: isTriggered
-                      ? AppTheme.primaryNeon.withOpacity(0.18)
+                      ? AppTheme.primaryNeon.withValues(alpha: 0.18)
                       : Colors.black45,
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(
@@ -166,8 +166,8 @@ class _RangeTunnelPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          AppTheme.primaryNeon.withOpacity(0.08),
-          AppTheme.surfaceElevated.withOpacity(0.04),
+          AppTheme.primaryNeon.withValues(alpha: 0.08),
+          AppTheme.surfaceElevated.withValues(alpha: 0.04),
         ],
       ).createShader(tunnelRect);
     canvas.drawRect(tunnelRect, tunnelPaint);
@@ -197,13 +197,13 @@ class _RangeTunnelPainter extends CustomPainter {
     }
 
     // High Line (Emerald)
-    drawDashedLine(yHigh, AppTheme.primaryNeon.withOpacity(0.85), 1.2, solid: isTriggered);
+    drawDashedLine(yHigh, AppTheme.primaryNeon.withValues(alpha: 0.85), 1.2, solid: isTriggered);
 
     // Mid Line (Gold)
-    drawDashedLine(yMid, AppTheme.warningGold.withOpacity(0.55), 0.9);
+    drawDashedLine(yMid, AppTheme.warningGold.withValues(alpha: 0.55), 0.9);
 
     // Low Line (Coral Red)
-    drawDashedLine(yLow, AppTheme.dangerCoral.withOpacity(0.70), 1.0);
+    drawDashedLine(yLow, AppTheme.dangerCoral.withValues(alpha: 0.70), 1.0);
 
     // 3. Draw Level Badges on Right Margin
     void drawBadge(double y, String text, Color textColor, Color bgColor) {
@@ -270,7 +270,7 @@ class _RangeTunnelPainter extends CustomPainter {
           end: Alignment.bottomCenter,
           colors: [
             (isTriggered ? AppTheme.primaryNeon : AppTheme.secondaryCyber)
-                .withOpacity(0.22),
+                .withValues(alpha: 0.22),
             Colors.transparent,
           ],
         ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
@@ -300,7 +300,7 @@ class _RangeTunnelPainter extends CustomPainter {
         6.5,
         Paint()
           ..color = (isTriggered ? AppTheme.primaryNeon : AppTheme.secondaryCyber)
-              .withOpacity(0.35)
+              .withValues(alpha: 0.35)
           ..style = PaintingStyle.fill,
       );
 

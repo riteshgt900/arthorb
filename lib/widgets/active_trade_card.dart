@@ -25,7 +25,8 @@ class ActiveTradeCard extends StatelessWidget {
     final isProfitLocked = trade.stopLossPrice > trade.entryPrice + 0.25;
     final canMoveToBreakeven = pnl > 0 && trade.stopLossPrice < trade.entryPrice;
 
-    final int lotDivisor = trade.tradingSymbol.startsWith('BANKNIFTY') ? 30 : 75;
+    // NIFTY lot = 65 from Jan-2026 contracts (NSE FAOP70616); BANKNIFTY = 30.
+  final int lotDivisor = trade.tradingSymbol.startsWith('BANKNIFTY') ? 30 : 65;
     final int lotsCount = trade.quantity >= lotDivisor ? (trade.quantity ~/ lotDivisor) : 1;
 
     double targetProgress = 0.0;
@@ -42,13 +43,13 @@ class ActiveTradeCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: trade.isSimulation
-              ? AppTheme.warningGold.withOpacity(0.5)
-              : AppTheme.primaryNeon.withOpacity(0.6),
+              ? AppTheme.warningGold.withValues(alpha: 0.5)
+              : AppTheme.primaryNeon.withValues(alpha: 0.6),
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.08),
+            color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.08),
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),
@@ -73,8 +74,8 @@ class ActiveTradeCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: trade.isSimulation
-                          ? AppTheme.warningGold.withOpacity(0.18)
-                          : AppTheme.primaryNeon.withOpacity(0.18),
+                          ? AppTheme.warningGold.withValues(alpha: 0.18)
+                          : AppTheme.primaryNeon.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Row(
@@ -101,8 +102,8 @@ class ActiveTradeCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                     decoration: BoxDecoration(
                       color: trade.isOptionTrade
-                          ? AppTheme.purpleGlow.withOpacity(0.18)
-                          : AppTheme.secondaryCyber.withOpacity(0.18),
+                          ? AppTheme.purpleGlow.withValues(alpha: 0.18)
+                          : AppTheme.secondaryCyber.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
@@ -153,7 +154,7 @@ class ActiveTradeCard extends StatelessWidget {
                     Text(
                       'Entry ₹${trade.entryPrice.toStringAsFixed(2)}  •  LTP ₹${trade.currentPrice.toStringAsFixed(2)}',
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.7),
+                        color: Colors.white.withValues(alpha: 0.7),
                         fontSize: 10.5,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -192,7 +193,7 @@ class ActiveTradeCard extends StatelessWidget {
                     child: Text(
                       'Gross ${grossPnl >= 0 ? '+' : ''}₹${grossPnl.toStringAsFixed(0)} (${trade.floatingPnlPercent.toStringAsFixed(1)}%)',
                       style: TextStyle(
-                        color: pnlColor.withOpacity(0.85),
+                        color: pnlColor.withValues(alpha: 0.85),
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -232,13 +233,13 @@ class ActiveTradeCard extends StatelessWidget {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: (isProfitLocked || isBreakeven)
-                        ? AppTheme.primaryNeon.withOpacity(0.08)
-                        : AppTheme.dangerCoral.withOpacity(0.08),
+                        ? AppTheme.primaryNeon.withValues(alpha: 0.08)
+                        : AppTheme.dangerCoral.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: (isProfitLocked || isBreakeven)
-                          ? AppTheme.primaryNeon.withOpacity(0.35)
-                          : AppTheme.dangerCoral.withOpacity(0.25),
+                          ? AppTheme.primaryNeon.withValues(alpha: 0.35)
+                          : AppTheme.dangerCoral.withValues(alpha: 0.25),
                     ),
                   ),
                   child: Column(
@@ -283,9 +284,9 @@ class ActiveTradeCard extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryNeon.withOpacity(0.08),
+                    color: AppTheme.primaryNeon.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.25)),
+                    border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.25)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -330,7 +331,7 @@ class ActiveTradeCard extends StatelessWidget {
                 label: const Text('LOCK BREAKEVEN (MOVE SL TO ENTRY)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppTheme.primaryNeon,
-                  side: BorderSide(color: AppTheme.primaryNeon.withOpacity(0.5)),
+                  side: BorderSide(color: AppTheme.primaryNeon.withValues(alpha: 0.5)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   padding: const EdgeInsets.symmetric(vertical: 9),
                 ),
@@ -346,10 +347,10 @@ class ActiveTradeCard extends StatelessWidget {
               icon: const Icon(Icons.power_settings_new, size: 16),
               label: const Text('EMERGENCY SQUARE-OFF (1-TAP EXIT)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.dangerCoral.withOpacity(0.18),
+                backgroundColor: AppTheme.dangerCoral.withValues(alpha: 0.18),
                 foregroundColor: AppTheme.dangerCoral,
                 elevation: 0,
-                side: BorderSide(color: AppTheme.dangerCoral.withOpacity(0.5)),
+                side: BorderSide(color: AppTheme.dangerCoral.withValues(alpha: 0.5)),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 padding: const EdgeInsets.symmetric(vertical: 11),
               ),
@@ -364,9 +365,9 @@ class ActiveTradeCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.14),
+        color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.4)),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

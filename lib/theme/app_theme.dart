@@ -43,7 +43,7 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: primaryNeon.withOpacity(0.16),
+        indicatorColor: primaryNeon.withValues(alpha: 0.16),
         height: 66,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {

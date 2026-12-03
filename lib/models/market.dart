@@ -113,6 +113,23 @@ class StockCandidate {
   final double ema9;
   final String? whaleFlow;
 
+  // ── Derived analytics (Phase-1 selectivity gates / Phase-4 review) ──
+  final double atr14d; // Daily ATR(14) in ₹
+  final double gapPct; // (open − prevClose)/prevClose × 100
+  final double orAtrRatio; // Opening-range width ÷ daily ATR(14)
+  final double breakoutVolumeRatio; // Breakout bar volume ÷ mean of prior 10 bars
+  final double rvolProjected; // Time-matched projected relative volume
+  final double vwapSigma; // (price − VWAP) ÷ session σ
+  final double cprWidthPct; // CPR width % of pivot
+  final double prevDayHigh;
+  final double prevDayLow;
+  final double prevDayClose;
+  final bool indexAligned; // NIFTY/BANKNIFTY context agrees with trade direction
+  final bool breadthPositive; // Advance/decline supports longs
+  final double indiaVix;
+  final int eligibilityScore; // 0-10 A+ setup score
+  final List<String> blockedGateReasons; // gate blockers, empty = clean
+
   StockCandidate({
     required this.symbol,
     required this.name,
@@ -137,6 +154,21 @@ class StockCandidate {
     this.vwap = 0.0,
     this.ema9 = 0.0,
     this.whaleFlow,
+    this.atr14d = 0.0,
+    this.gapPct = 0.0,
+    this.orAtrRatio = 0.0,
+    this.breakoutVolumeRatio = 1.0,
+    this.rvolProjected = 1.0,
+    this.vwapSigma = 0.0,
+    this.cprWidthPct = 0.0,
+    this.prevDayHigh = 0.0,
+    this.prevDayLow = 0.0,
+    this.prevDayClose = 0.0,
+    this.indexAligned = true,
+    this.breadthPositive = true,
+    this.indiaVix = 13.5,
+    this.eligibilityScore = 10,
+    this.blockedGateReasons = const [],
   });
 
   String get cleanSymbol =>
@@ -177,6 +209,21 @@ class StockCandidate {
       vwap: vwap,
       ema9: ema9,
       whaleFlow: whaleFlow,
+      atr14d: atr14d,
+      gapPct: gapPct,
+      orAtrRatio: orAtrRatio,
+      breakoutVolumeRatio: breakoutVolumeRatio,
+      rvolProjected: rvolProjected,
+      vwapSigma: vwapSigma,
+      cprWidthPct: cprWidthPct,
+      prevDayHigh: prevDayHigh,
+      prevDayLow: prevDayLow,
+      prevDayClose: prevDayClose,
+      indexAligned: indexAligned,
+      breadthPositive: breadthPositive,
+      indiaVix: indiaVix,
+      eligibilityScore: eligibilityScore,
+      blockedGateReasons: blockedGateReasons,
     );
   }
 }

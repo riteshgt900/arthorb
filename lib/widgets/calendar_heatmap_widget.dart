@@ -18,7 +18,7 @@ class CalendarHeatmapWidget extends StatefulWidget {
 }
 
 class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
-  DateTime _currentMonth = DateTime.now();
+  final DateTime _currentMonth = DateTime.now();
   String? _selectedDateKey;
 
   @override
@@ -57,7 +57,6 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
 
     // AI Performance Grade Calculation
     String aiGrade = 'A+';
-    String gradeBadgeColor = 'emerald';
     String debriefSummary = 'Exceptional discipline: High profit-factor adherence with zero emotional revenge trading.';
 
     if (totalTradedDays == 0) {
@@ -83,12 +82,12 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: AppTheme.primaryNeon.withOpacity(0.35),
+          color: AppTheme.primaryNeon.withValues(alpha: 0.35),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.4),
+            color: Colors.black.withValues(alpha: 0.4),
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),
@@ -110,7 +109,7 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryNeon.withOpacity(0.12),
+                      color: AppTheme.primaryNeon.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: const Icon(Icons.calendar_month_rounded, color: AppTheme.primaryNeon, size: 18),
@@ -140,10 +139,10 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: (monthlyNetPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.15),
+                  color: (monthlyNetPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: (monthlyNetPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.4),
+                    color: (monthlyNetPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.4),
                   ),
                 ),
                 child: FittedBox(
@@ -308,17 +307,17 @@ class _CalendarHeatmapWidgetState extends State<CalendarHeatmapWidget> {
             height: 46,
             decoration: BoxDecoration(
               color: isGreen
-                  ? AppTheme.primaryNeon.withOpacity(isSelected ? 0.35 : 0.16)
+                  ? AppTheme.primaryNeon.withValues(alpha: isSelected ? 0.35 : 0.16)
                   : (isRed
-                      ? AppTheme.dangerCoral.withOpacity(isSelected ? 0.35 : 0.16)
+                      ? AppTheme.dangerCoral.withValues(alpha: isSelected ? 0.35 : 0.16)
                       : (isSelected ? Colors.white24 : const Color(0xFF0C1322))),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: isSelected
                     ? Colors.white
                     : (isGreen
-                        ? AppTheme.primaryNeon.withOpacity(0.4)
-                        : (isRed ? AppTheme.dangerCoral.withOpacity(0.4) : Colors.white10)),
+                        ? AppTheme.primaryNeon.withValues(alpha: 0.4)
+                        : (isRed ? AppTheme.dangerCoral.withValues(alpha: 0.4) : Colors.white10)),
                 width: isSelected ? 1.5 : 0.8,
               ),
             ),

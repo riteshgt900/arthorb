@@ -1,3 +1,5 @@
+import 'enhancement_config.dart';
+
 class TradingConfig {
   final String apiKey;
   final String clientCode;
@@ -42,6 +44,7 @@ class TradingConfig {
   final String technicalTrailingType; // "EMA9" | "SUPERTREND"
   final bool enableWhaleAlerts; // Institutional volume surge & VWAP flow
   final bool enableOptionSpreads; // Vertical Bull Call / Bear Put spreads
+  final EnhancementConfig enhancements; // Phase 0-4 profit-enhancement gates
 
   TradingConfig({
     this.apiKey = '',
@@ -87,6 +90,7 @@ class TradingConfig {
     this.technicalTrailingType = 'EMA9',
     this.enableWhaleAlerts = true,
     this.enableOptionSpreads = false,
+    this.enhancements = const EnhancementConfig(),
   });
 
   bool get hasValidCredentials =>
@@ -150,6 +154,7 @@ class TradingConfig {
     'technicalTrailingType': technicalTrailingType,
     'enableWhaleAlerts': enableWhaleAlerts,
     'enableOptionSpreads': enableOptionSpreads,
+    'enhancements': enhancements.toJson(),
   };
 
   factory TradingConfig.fromJson(Map<String, dynamic> json) => TradingConfig(
@@ -196,6 +201,9 @@ class TradingConfig {
     technicalTrailingType: json['technicalTrailingType'] ?? 'EMA9',
     enableWhaleAlerts: json['enableWhaleAlerts'] ?? true,
     enableOptionSpreads: json['enableOptionSpreads'] ?? false,
+    enhancements: json['enhancements'] is Map
+        ? EnhancementConfig.fromJson(Map<String, dynamic>.from(json['enhancements'] as Map))
+        : const EnhancementConfig(),
   );
 
   TradingConfig copyWith({
@@ -242,6 +250,7 @@ class TradingConfig {
     String? technicalTrailingType,
     bool? enableWhaleAlerts,
     bool? enableOptionSpreads,
+    EnhancementConfig? enhancements,
   }) {
     return TradingConfig(
       apiKey: apiKey ?? this.apiKey,
@@ -287,6 +296,7 @@ class TradingConfig {
       technicalTrailingType: technicalTrailingType ?? this.technicalTrailingType,
       enableWhaleAlerts: enableWhaleAlerts ?? this.enableWhaleAlerts,
       enableOptionSpreads: enableOptionSpreads ?? this.enableOptionSpreads,
+      enhancements: enhancements ?? this.enhancements,
     );
   }
 }

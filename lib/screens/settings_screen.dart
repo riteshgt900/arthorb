@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../models/enhancement_config.dart';
 import '../models/trading_config.dart';
 import '../services/alert_service.dart';
 import '../services/angel_api_service.dart';
 import '../services/totp_service.dart';
 import '../services/trade_slot_manager.dart';
 import '../theme/app_theme.dart';
+import '../widgets/enhancement_settings_panel.dart';
 
 enum ExecutionModeOption { alertsOnly, paperAutopilot, liveAngelOne }
 
@@ -63,6 +65,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
   late String _technicalTrailingType;
   late bool _enableWhaleAlerts;
   late bool _enableOptionSpreads;
+  late EnhancementConfig _enhancements;
 
   bool _obscureMpin = true;
   bool _obscureTotp = true;
@@ -125,6 +128,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
     _technicalTrailingType = cfg.technicalTrailingType;
     _enableWhaleAlerts = cfg.enableWhaleAlerts;
     _enableOptionSpreads = cfg.enableOptionSpreads;
+    _enhancements = cfg.enhancements;
 
     _totpTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _totpSecretController.text.trim().isNotEmpty) {
@@ -203,6 +207,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       squareOffCutoff: _squareOffCutoffController.text.trim().isEmpty
           ? '15:15'
           : _squareOffCutoffController.text.trim(),
+      enhancements: _enhancements,
     );
   }
 
@@ -292,19 +297,21 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       children: [
         _buildExecutionModeCard(),
         const SizedBox(height: 16),
-        _buildRadarVisibilityCard(),
-        const SizedBox(height: 16),
-        _buildAlgorithmicEdgeCard(),
-        const SizedBox(height: 16),
-        _buildProSoundboardCard(),
-        const SizedBox(height: 16),
-        _buildBackgroundExecutionCard(),
-        const SizedBox(height: 16),
         _buildAngelCredentialsCard(),
+        const SizedBox(height: 16),
+        _buildRadarVisibilityCard(),
         const SizedBox(height: 16),
         _buildRiskConcurrencyCard(),
         const SizedBox(height: 16),
+        _buildAlgorithmicEdgeCard(),
+        const SizedBox(height: 16),
+        _buildEnhancementGatesCard(),
+        const SizedBox(height: 16),
+        _buildProSoundboardCard(),
+        const SizedBox(height: 16),
         _buildNotificationsCard(),
+        const SizedBox(height: 16),
+        _buildBackgroundExecutionCard(),
         const SizedBox(height: 16),
         _buildPolicyReferenceCard(),
         const SizedBox(height: 18),
@@ -332,7 +339,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderColor.withOpacity(0.6), width: 1.4),
+        border: Border.all(color: borderColor.withValues(alpha: 0.6), width: 1.4),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,10 +396,10 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: (_isLiveArmed ? AppTheme.primaryNeon : AppTheme.secondaryCyber).withOpacity(0.1),
+                color: (_isLiveArmed ? AppTheme.primaryNeon : AppTheme.secondaryCyber).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: (_isLiveArmed ? AppTheme.primaryNeon : AppTheme.secondaryCyber).withOpacity(0.4),
+                  color: (_isLiveArmed ? AppTheme.primaryNeon : AppTheme.secondaryCyber).withValues(alpha: 0.4),
                 ),
               ),
               child: Row(
@@ -421,7 +428,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
                   ),
                   Switch(
                     value: _isLiveArmed,
-                    activeColor: AppTheme.primaryNeon,
+                    activeThumbColor: AppTheme.primaryNeon,
                     onChanged: (val) {
                       if (val) {
                         _showLiveArmConfirmation();
@@ -447,7 +454,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
               title: const Text('Keep Screen Awake (09:15 - 15:30 IST)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
               subtitle: const Text('Prevents sleep so 4-second live monitor runs uninterrupted', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
               value: _keepScreenAwake,
-              activeColor: AppTheme.primaryNeon,
+              activeThumbColor: AppTheme.primaryNeon,
               onChanged: (val) {
                 setState(() => _keepScreenAwake = val);
                 _saveAll();
@@ -473,7 +480,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
-            color: selected ? color.withOpacity(0.18) : AppTheme.background,
+            color: selected ? color.withValues(alpha: 0.18) : AppTheme.background,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: selected ? color : AppTheme.surfaceBorder,
@@ -500,7 +507,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
                   subtitle,
                   style: TextStyle(
                     fontSize: 9.5,
-                    color: selected ? color.withOpacity(0.85) : AppTheme.textMuted,
+                    color: selected ? color.withValues(alpha: 0.85) : AppTheme.textMuted,
                   ),
                 ),
               ),
@@ -573,9 +580,9 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: AppTheme.primaryNeon.withOpacity(0.08),
+                color: AppTheme.primaryNeon.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.25)),
+                border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.25)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -626,10 +633,10 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: (_testConnectionSuccess ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.1),
+                color: (_testConnectionSuccess ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: (_testConnectionSuccess ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.35),
+                  color: (_testConnectionSuccess ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.35),
                 ),
               ),
               child: Text(
@@ -821,7 +828,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.secondaryCyber.withOpacity(0.35)),
+        border: Border.all(color: AppTheme.secondaryCyber.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -830,9 +837,11 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             children: [
               Icon(Icons.tune, color: AppTheme.secondaryCyber, size: 20),
               SizedBox(width: 8),
-              Text(
-                'TRADING INSTRUMENTS & RADAR UNIVERSE',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+              Expanded(
+                child: Text(
+                  'TRADING INSTRUMENTS & RADAR UNIVERSE',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                ),
               ),
             ],
           ),
@@ -856,7 +865,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.35)),
+        border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -865,9 +874,11 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             children: [
               Icon(Icons.battery_charging_full_outlined, color: AppTheme.primaryNeon, size: 20),
               SizedBox(width: 8),
-              Text(
-                'BACKGROUND EXECUTION & BATTERY OPTIMIZATION',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+              Expanded(
+                child: Text(
+                  'BACKGROUND EXECUTION & BATTERY OPTIMIZATION',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                ),
               ),
             ],
           ),
@@ -921,19 +932,23 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.notifications_active_outlined, color: AppTheme.warningGold, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'NOTIFICATIONS & RADAR ALERTS',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
-                  ),
-                ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.notifications_active_outlined, color: AppTheme.warningGold, size: 20),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'NOTIFICATIONS & RADAR ALERTS',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               Switch(
                 value: AlertService.alertsEnabled,
-                activeColor: AppTheme.primaryNeon,
+                activeThumbColor: AppTheme.primaryNeon,
                 onChanged: (val) async {
                   setState(() => AlertService.alertsEnabled = val);
                   await AlertService.savePreferences();
@@ -1008,7 +1023,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
               icon: const Icon(Icons.notifications_none, size: 17, color: AppTheme.primaryNeon),
               label: const Text('SEND TEST NOTIFICATION', style: TextStyle(color: AppTheme.primaryNeon, fontSize: 11.5, fontWeight: FontWeight.bold)),
               style: OutlinedButton.styleFrom(
-                side: BorderSide(color: AppTheme.primaryNeon.withOpacity(0.5)),
+                side: BorderSide(color: AppTheme.primaryNeon.withValues(alpha: 0.5)),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () async {
@@ -1032,7 +1047,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.3)),
+        border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1050,7 +1065,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
           const SizedBox(height: 10),
           _buildPolicyRow('Equities (MIS)', '09:15-09:30 ORB • 5x Leverage • ROBO Bracket with 0.05 Tick'),
           const SizedBox(height: 6),
-          _buildPolicyRow('Index Options', 'NIFTY (75 Qty / 15pt SL) • BANK NIFTY (30 Qty / 35pt SL)'),
+          _buildPolicyRow('Index Options', 'NIFTY (65 Qty / vol-scaled SL) • BANK NIFTY (30 Qty / vol-scaled SL)'),
           const SizedBox(height: 6),
           _buildPolicyRow('Live Parity', 'Live mode verifies NFO tokens via SmartAPI & uses broker LTP'),
           const SizedBox(height: 6),
@@ -1089,7 +1104,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
         contentPadding: EdgeInsets.zero,
         title: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
         value: val,
-        activeColor: AppTheme.primaryNeon,
+        activeThumbColor: AppTheme.primaryNeon,
         onChanged: onChanged,
       ),
     );
@@ -1178,7 +1193,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.35)),
+        border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1187,9 +1202,11 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             children: [
               Icon(Icons.auto_graph, color: AppTheme.primaryNeon, size: 20),
               SizedBox(width: 8),
-              Text(
-                'ADVANCED ALGORITHMIC CONTROLS',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+              Expanded(
+                child: Text(
+                  'ADVANCED ALGORITHMIC CONTROLS',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                ),
               ),
             ],
           ),
@@ -1219,13 +1236,68 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
     );
   }
 
+  /// Expandable Phase 0–4 gate editor.
+  ///
+  /// Values edit the local [_enhancements] copy only; the screen's existing
+  /// Save button (or an execution-mode toggle) persists everything through
+  /// `TradeSlotManager.updateConfig`, which serialises `TradingConfig.enhancements`.
+  Widget _buildEnhancementGatesCard() {
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.secondaryCyber.withValues(alpha: 0.4)),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          backgroundColor: Colors.transparent,
+          collapsedBackgroundColor: Colors.transparent,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          iconColor: AppTheme.secondaryCyber,
+          collapsedIconColor: AppTheme.textSecondary,
+          leading: const Icon(
+            Icons.auto_awesome,
+            color: AppTheme.secondaryCyber,
+            size: 20,
+          ),
+          title: const Text(
+            'PROFIT ENHANCEMENT GATES',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          subtitle: const Text(
+            'Evidence-based selectivity, execution & analytics (Phase 0–4)',
+            style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
+          ),
+          children: [
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+            EnhancementSettingsPanel(
+              config: _enhancements,
+              onChanged: (EnhancementConfig next) =>
+                  setState(() => _enhancements = next),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildProSoundboardCard() {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.warningGold.withOpacity(0.4), width: 1.2),
+        border: Border.all(color: AppTheme.warningGold.withValues(alpha: 0.4), width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1234,9 +1306,11 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
             children: [
               Icon(Icons.volume_up_outlined, color: AppTheme.warningGold, size: 20),
               SizedBox(width: 8),
-              Text(
-                '🎙️ PRO TRADER SOUNDBOARD & VOICE COPILOT',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+              Expanded(
+                child: Text(
+                  '🎙️ PRO TRADER SOUNDBOARD & VOICE COPILOT',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                ),
               ),
             ],
           ),
@@ -1329,7 +1403,7 @@ class _EngineSettingsViewState extends State<EngineSettingsView> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.secondaryCyber.withOpacity(0.2) : AppTheme.background,
+            color: isSelected ? AppTheme.secondaryCyber.withValues(alpha: 0.2) : AppTheme.background,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isSelected ? AppTheme.secondaryCyber : AppTheme.surfaceBorder,

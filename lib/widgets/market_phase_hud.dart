@@ -135,14 +135,14 @@ class _MarketPhaseHudState extends State<MarketPhaseHud> {
         gradient: LinearGradient(
           colors: [
             AppTheme.surface,
-            accentColor.withOpacity(0.06),
+            accentColor.withValues(alpha: 0.06),
           ],
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
         ),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: accentColor.withOpacity(0.32),
+          color: accentColor.withValues(alpha: 0.32),
           width: 1.0,
         ),
       ),
@@ -157,7 +157,7 @@ class _MarketPhaseHudState extends State<MarketPhaseHud> {
                     Container(
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: accentColor.withOpacity(0.16),
+                        color: accentColor.withValues(alpha: 0.16),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(

@@ -98,7 +98,7 @@ class OptionsRadarView extends StatelessWidget {
           Row(
             children: [
               _indexPill(
-                label: 'NIFTY 50 (75 Qty)',
+                label: 'NIFTY 50 (${OptionChainService.lotSizeFor(OptionIndex.nifty50)} Qty)',
                 icon: Icons.trending_up,
                 selected: selectedIndex == OptionIndex.nifty50,
                 onTap: () => onSelectIndex(OptionIndex.nifty50),
@@ -117,14 +117,14 @@ class OptionsRadarView extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
-              color: AppTheme.purpleGlow.withOpacity(0.12),
+              color: AppTheme.purpleGlow.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.4)),
+              border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.4)),
             ),
             alignment: Alignment.center,
-            child: const Text(
-              'NIFTY 50 OPTIONS (75 QTY / LOT)',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.purpleGlow),
+            child: Text(
+              'NIFTY 50 OPTIONS (${OptionChainService.lotSizeFor(OptionIndex.nifty50)} QTY / LOT)',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.purpleGlow),
             ),
           )
         else if (showBankNifty)
@@ -132,9 +132,9 @@ class OptionsRadarView extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
-              color: AppTheme.purpleGlow.withOpacity(0.12),
+              color: AppTheme.purpleGlow.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.4)),
+              border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.4)),
             ),
             alignment: Alignment.center,
             child: const Text(
@@ -164,7 +164,7 @@ class OptionsRadarView extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                           decoration: BoxDecoration(
-                            color: isSel ? AppTheme.purpleGlow.withOpacity(0.2) : AppTheme.surface,
+                            color: isSel ? AppTheme.purpleGlow.withValues(alpha: 0.2) : AppTheme.surface,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: isSel ? AppTheme.purpleGlow : AppTheme.surfaceBorder,
@@ -204,7 +204,7 @@ class OptionsRadarView extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: selected ? AppTheme.purpleGlow.withOpacity(0.18) : AppTheme.surface,
+            color: selected ? AppTheme.purpleGlow.withValues(alpha: 0.18) : AppTheme.surface,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: selected ? AppTheme.purpleGlow : AppTheme.surfaceBorder),
           ),
@@ -255,7 +255,7 @@ class OptionsRadarView extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: bannerColor.withOpacity(0.45), width: 1.4),
+        border: Border.all(color: bannerColor.withValues(alpha: 0.45), width: 1.4),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -268,7 +268,7 @@ class OptionsRadarView extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(7),
                     decoration: BoxDecoration(
-                      color: bannerColor.withOpacity(0.16),
+                      color: bannerColor.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Icon(Icons.analytics, color: bannerColor, size: 18),
@@ -292,9 +292,9 @@ class OptionsRadarView extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppTheme.purpleGlow.withOpacity(0.18),
+                  color: AppTheme.purpleGlow.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.4)),
+                  border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.4)),
                 ),
                 child: Text(
                   'EXP: ${opt.selectedContract.expiryString}',
@@ -323,7 +323,7 @@ class OptionsRadarView extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: (opt.spotChangePct >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral)
-                      .withOpacity(0.15),
+                      .withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
@@ -341,9 +341,9 @@ class OptionsRadarView extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: bannerColor.withOpacity(0.12),
+              color: bannerColor.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: bannerColor.withOpacity(0.3)),
+              border: Border.all(color: bannerColor.withValues(alpha: 0.3)),
             ),
             child: Row(
               children: [
@@ -366,9 +366,9 @@ class OptionsRadarView extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: pcrColor.withOpacity(0.1),
+              color: pcrColor.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: pcrColor.withOpacity(0.28)),
+              border: Border.all(color: pcrColor.withValues(alpha: 0.28)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -481,7 +481,7 @@ class OptionsRadarView extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(11),
           decoration: BoxDecoration(
-            color: isSelected ? accentColor.withOpacity(0.16) : AppTheme.surface,
+            color: isSelected ? accentColor.withValues(alpha: 0.16) : AppTheme.surface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: isSelected ? accentColor : AppTheme.surfaceBorder,
@@ -593,7 +593,7 @@ class OptionsRadarView extends StatelessWidget {
               return Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: row.isAtm ? AppTheme.purpleGlow.withOpacity(0.12) : Colors.transparent,
+                  color: row.isAtm ? AppTheme.purpleGlow.withValues(alpha: 0.12) : Colors.transparent,
                 ),
                 child: Row(
                   children: [
@@ -622,7 +622,7 @@ class OptionsRadarView extends StatelessWidget {
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         decoration: row.isAtm
-                            ? BoxDecoration(color: AppTheme.purpleGlow.withOpacity(0.25), borderRadius: BorderRadius.circular(5))
+                            ? BoxDecoration(color: AppTheme.purpleGlow.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(5))
                             : null,
                         child: Text(
                           '${row.strike}${row.isAtm ? ' ★' : ''}',
@@ -683,7 +683,7 @@ class OptionsRadarView extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.45)),
+        border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -712,7 +712,7 @@ class OptionsRadarView extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: (isLive ? AppTheme.primaryNeon : AppTheme.purpleGlow).withOpacity(0.18),
+                  color: (isLive ? AppTheme.primaryNeon : AppTheme.purpleGlow).withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
@@ -807,8 +807,8 @@ class OptionsRadarView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: isLive
-                  ? AppTheme.primaryNeon.withOpacity(0.12)
-                  : AppTheme.purpleGlow.withOpacity(0.12),
+                  ? AppTheme.primaryNeon.withValues(alpha: 0.12)
+                  : AppTheme.purpleGlow.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: isLive ? AppTheme.primaryNeon : AppTheme.purpleGlow,
@@ -865,7 +865,7 @@ class OptionsRadarView extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.surfaceBorder.withOpacity(0.5)),
+        border: Border.all(color: AppTheme.surfaceBorder.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -883,7 +883,7 @@ class OptionsRadarView extends StatelessWidget {
           ),
           if (sub != null) ...[
             const SizedBox(height: 2),
-            Text(sub, style: TextStyle(fontSize: 9, color: color.withOpacity(0.85))),
+            Text(sub, style: TextStyle(fontSize: 9, color: color.withValues(alpha: 0.85))),
           ],
         ],
       ),
@@ -910,7 +910,7 @@ class OptionsRadarView extends StatelessWidget {
 
   Widget _buildSpreadBuilderCard(BuildContext context, NiftyOptionCandidate opt) {
     final int step = selectedIndex == OptionIndex.nifty50 ? 50 : 100;
-    final int lotSize = selectedIndex == OptionIndex.nifty50 ? 75 : 30;
+    final int lotSize = OptionChainService.lotSizeFor(selectedIndex);
     final int atmStrike = opt.atmStrike;
     final int hedgeStrike = isCallSelected ? (atmStrike + step) : (atmStrike - step);
 
@@ -930,6 +930,24 @@ class OptionsRadarView extends StatelessWidget {
     final double netDebit = (buyPremium - sellPremium).clamp(1.0, buyPremium);
     final double maxLoss = netDebit * lotSize;
     final double maxProfit = ((step - netDebit) * lotSize).clamp(0.0, step * lotSize.toDouble());
+
+    // Phase-3 spread structure gate: minimum width + max debit as % of width.
+    final enhancements = TradeSlotManager.config.enhancements;
+    final SpreadValidation spreadCheck = OptionChainService.validateVerticalSpread(
+      spec: OptionSpreadSpec(
+        longStrike: atmStrike,
+        shortStrike: hedgeStrike,
+        isCall: isCallSelected,
+        longPremium: buyPremium,
+        shortPremium: sellPremium,
+      ),
+      index: selectedIndex,
+      spreadMaxDebitPctOfWidth: enhancements.spreadMaxDebitPctOfWidth,
+      minWidthPoints: selectedIndex == OptionIndex.nifty50
+          ? enhancements.spreadMinWidthPointsNifty
+          : enhancements.spreadMinWidthPointsBankNifty,
+    );
+
     final String spreadName = isCallSelected ? 'BULL CALL VERTICAL SPREAD' : 'BEAR PUT VERTICAL SPREAD';
     final String buyType = isCallSelected ? 'CE' : 'PE';
     final String sellType = isCallSelected ? 'CE' : 'PE';
@@ -939,7 +957,7 @@ class OptionsRadarView extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.purpleGlow.withOpacity(0.55), width: 1.3),
+        border: Border.all(color: AppTheme.purpleGlow.withValues(alpha: 0.55), width: 1.3),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -960,7 +978,7 @@ class OptionsRadarView extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
-                  color: AppTheme.primaryNeon.withOpacity(0.16),
+                  color: AppTheme.primaryNeon.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: const Text(
@@ -1015,13 +1033,50 @@ class OptionsRadarView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (spreadCheck.valid)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.verified_outlined,
+                    size: 12,
+                    color: AppTheme.secondaryCyber,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      'Structure OK • debit ${spreadCheck.debitPctOfWidth.toStringAsFixed(1)}% of ${spreadCheck.width.toStringAsFixed(0)}-pt width',
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        color: AppTheme.secondaryCyber,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                spreadCheck.violations.join(' • '),
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  color: AppTheme.dangerCoral,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+              ),
+            ),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
               icon: const Icon(Icons.copy, size: 14, color: AppTheme.purpleGlow),
               label: const Text('COPY 2-LEG SPREAD TICKET', style: TextStyle(fontSize: 11, color: AppTheme.purpleGlow, fontWeight: FontWeight.bold)),
               style: OutlinedButton.styleFrom(
-                side: BorderSide(color: AppTheme.purpleGlow.withOpacity(0.5)),
+                side: BorderSide(color: AppTheme.purpleGlow.withValues(alpha: 0.5)),
                 padding: const EdgeInsets.symmetric(vertical: 8),
               ),
               onPressed: () {

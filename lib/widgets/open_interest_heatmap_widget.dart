@@ -93,12 +93,12 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: AppTheme.secondaryCyber.withOpacity(0.35),
+          color: AppTheme.secondaryCyber.withValues(alpha: 0.35),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.4),
+            color: Colors.black.withValues(alpha: 0.4),
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),
@@ -120,7 +120,7 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: AppTheme.secondaryCyber.withOpacity(0.12),
+                      color: AppTheme.secondaryCyber.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: const Icon(Icons.bar_chart_rounded, color: AppTheme.secondaryCyber, size: 18),
@@ -205,7 +205,7 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                                 color: (isBullishPcr
                                         ? AppTheme.primaryNeon
                                         : (isBearishPcr ? AppTheme.dangerCoral : AppTheme.secondaryCyber))
-                                    .withOpacity(0.18),
+                                    .withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -323,7 +323,7 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                             margin: const EdgeInsets.only(right: 4),
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                             decoration: BoxDecoration(
-                              color: AppTheme.dangerCoral.withOpacity(0.2),
+                              color: AppTheme.dangerCoral.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(3),
                             ),
                             child: const Text('RES', style: TextStyle(color: AppTheme.dangerCoral, fontSize: 8, fontWeight: FontWeight.w900)),
@@ -347,8 +347,8 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: [
-                                      AppTheme.dangerCoral.withOpacity(0.2),
-                                      isMaxCall ? AppTheme.dangerCoral : AppTheme.dangerCoral.withOpacity(0.7),
+                                      AppTheme.dangerCoral.withValues(alpha: 0.2),
+                                      isMaxCall ? AppTheme.dangerCoral : AppTheme.dangerCoral.withValues(alpha: 0.7),
                                     ],
                                   ),
                                   borderRadius: const BorderRadius.horizontal(left: Radius.circular(4)),
@@ -368,15 +368,15 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: isAtm
-                          ? AppTheme.primaryNeon.withOpacity(0.18)
+                          ? AppTheme.primaryNeon.withValues(alpha: 0.18)
                           : (isMaxCall
-                              ? AppTheme.dangerCoral.withOpacity(0.12)
-                              : (isMaxPut ? AppTheme.primaryNeon.withOpacity(0.12) : Colors.white.withOpacity(0.04))),
+                              ? AppTheme.dangerCoral.withValues(alpha: 0.12)
+                              : (isMaxPut ? AppTheme.primaryNeon.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.04))),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: isAtm
                             ? AppTheme.primaryNeon
-                            : (isMaxCall ? AppTheme.dangerCoral.withOpacity(0.5) : (isMaxPut ? AppTheme.primaryNeon.withOpacity(0.5) : Colors.transparent)),
+                            : (isMaxCall ? AppTheme.dangerCoral.withValues(alpha: 0.5) : (isMaxPut ? AppTheme.primaryNeon.withValues(alpha: 0.5) : Colors.transparent)),
                         width: isAtm ? 1.2 : 0.8,
                       ),
                     ),
@@ -405,8 +405,8 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: [
-                                      isMaxPut ? AppTheme.primaryNeon : AppTheme.primaryNeon.withOpacity(0.7),
-                                      AppTheme.primaryNeon.withOpacity(0.2),
+                                      isMaxPut ? AppTheme.primaryNeon : AppTheme.primaryNeon.withValues(alpha: 0.7),
+                                      AppTheme.primaryNeon.withValues(alpha: 0.2),
                                     ],
                                   ),
                                   borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
@@ -429,7 +429,7 @@ class _OpenInterestHeatmapWidgetState extends State<OpenInterestHeatmapWidget> {
                             margin: const EdgeInsets.only(left: 4),
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                             decoration: BoxDecoration(
-                              color: AppTheme.primaryNeon.withOpacity(0.2),
+                              color: AppTheme.primaryNeon.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(3),
                             ),
                             child: const Text('SUPP', style: TextStyle(color: AppTheme.primaryNeon, fontSize: 8, fontWeight: FontWeight.w900)),

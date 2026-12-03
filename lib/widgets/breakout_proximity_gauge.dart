@@ -37,13 +37,13 @@ class BreakoutProximityGauge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.surfaceElevated.withOpacity(0.4),
+        color: AppTheme.surfaceElevated.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: isTriggered
-              ? AppTheme.primaryNeon.withOpacity(0.5)
+              ? AppTheme.primaryNeon.withValues(alpha: 0.5)
               : isStrikeZone
-                  ? AppTheme.warningGold.withOpacity(0.5)
+                  ? AppTheme.warningGold.withValues(alpha: 0.5)
                   : AppTheme.surfaceBorder,
           width: isStrikeZone || isTriggered ? 1.2 : 0.8,
         ),
@@ -94,9 +94,9 @@ class BreakoutProximityGauge extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: isTriggered
-                      ? AppTheme.primaryNeon.withOpacity(0.2)
+                      ? AppTheme.primaryNeon.withValues(alpha: 0.2)
                       : isStrikeZone
-                          ? AppTheme.warningGold.withOpacity(0.2)
+                          ? AppTheme.warningGold.withValues(alpha: 0.2)
                           : Colors.white10,
                   borderRadius: BorderRadius.circular(4),
                 ),
@@ -146,7 +146,7 @@ class BreakoutProximityGauge extends StatelessWidget {
                             color: (isTriggered
                                     ? AppTheme.primaryNeon
                                     : AppTheme.secondaryCyber)
-                                .withOpacity(0.5),
+                                .withValues(alpha: 0.5),
                             blurRadius: 6,
                           ),
                         ],

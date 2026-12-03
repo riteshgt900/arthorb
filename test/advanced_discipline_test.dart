@@ -29,6 +29,7 @@ void main() {
 
   group('Behavioral Discipline & Risk Circuits', () {
     test('Daily profit cap circuit auto-locks terminal when net profit hits goal', () {
+      TradeSlotManager.config = TradeSlotManager.config.copyWith(enableLunchDeadZoneFilter: false);
       expect(TradeSlotManager.isDailyProfitCapReached, isFalse);
       expect(TradeSlotManager.canTakeNewTrade, isTrue);
 
@@ -139,6 +140,66 @@ void main() {
       expect(fromJson.enableTechnicalTrailing, isTrue);
       expect(fromJson.enableWhaleAlerts, isTrue);
       expect(fromJson.enableOptionSpreads, isTrue);
+    });
+
+    test('Existing open trade still gets Auto-Breakeven during Lunch Dead-Zone', () async {
+      TradeSlotManager.config = TradeSlotManager.config.copyWith(
+        enableLunchDeadZoneFilter: true,
+        autoBreakevenEnabled: true,
+        trailingSlEnabled: true,
+      );
+
+      final openTrade = ActiveTrade(
+        orderId: 'SIM_LUNCH',
+        uniqueOrderId: 'SIM_LUNCH',
+        ticker: 'INFY.NS',
+        tradingSymbol: 'INFY-EQ',
+        symbolToken: '1594',
+        action: 'BUY',
+        quantity: 10,
+        entryPrice: 1500.0,
+        stopLossPrice: 1490.0, // 1R = 10.0
+        targetPrice: 1520.0,   // 2R = 20.0
+        trailingJump: 0.5,
+        status: 'OPEN',
+        timestamp: '2026-12-01 11:25:00',
+        isSimulation: true,
+      );
+      TradeSlotManager.activeTrades.add(openTrade);
+
+      // Price surges to +1.0R (1510.0)
+      await TradeSlotManager.updateLiveTick('INFY.NS', 1510.0);
+      expect(TradeSlotManager.activeTrades.first.stopLossPrice, greaterThanOrEqualTo(1500.0));
+    });
+
+    test('Freshly placed NFO option trade does NOT trigger 45m Theta-Bleed Timeout immediately', () async {
+      final istUtc = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      String pad(int n) => n.toString().padLeft(2, '0');
+      final nowIstStr =
+          '${istUtc.year}-${pad(istUtc.month)}-${pad(istUtc.day)} ${pad(istUtc.hour)}:${pad(istUtc.minute)}:${pad(istUtc.second)}';
+
+      final freshOption = ActiveTrade(
+        orderId: 'OPT_SIM_FRESH',
+        uniqueOrderId: 'OPT_SIM_FRESH',
+        ticker: '^NSEI',
+        tradingSymbol: 'NIFTY08DEC2625600PE',
+        symbolToken: '12345',
+        action: 'BUY',
+        quantity: 75,
+        entryPrice: 192.0,
+        stopLossPrice: 170.0,
+        targetPrice: 236.0,
+        trailingJump: 1.0,
+        status: 'OPEN',
+        timestamp: nowIstStr,
+        isSimulation: true,
+        segment: 'NFO',
+      );
+      TradeSlotManager.activeTrades.add(freshOption);
+
+      await TradeSlotManager.updateLiveTick('^NSEI', 191.60);
+      expect(TradeSlotManager.activeTrades.length, 1);
+      expect(TradeSlotManager.activeTrades.first.uniqueOrderId, 'OPT_SIM_FRESH');
     });
   });
 }

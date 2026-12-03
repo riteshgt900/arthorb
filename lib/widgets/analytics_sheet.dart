@@ -1,8 +1,8 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../models/active_trade.dart';
+import '../services/analytics_service.dart';
 import '../services/trade_slot_manager.dart';
 import '../theme/app_theme.dart';
 import 'calendar_heatmap_widget.dart';
@@ -98,6 +98,20 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
   @override
   Widget build(BuildContext context) {
     final filteredTrades = _getFilteredTrades();
+    final TradeStats stats = AnalyticsService.compute(filteredTrades);
+
+    // The forward-test verdict must mirror the engine live-trading gate, which
+    // always evaluates the permanent ledger — never the timeframe/mode-filtered
+    // view shown by this card.
+    final TradeStats ledgerStats =
+        AnalyticsService.compute(TradeSlotManager.allTradeLedger);
+    final int paperTradeCount =
+        TradeSlotManager.allTradeLedger.where((t) => t.isSimulation).length;
+    final bool forwardTestPass = AnalyticsService.passesForwardTestGate(
+      ledgerStats,
+      TradeSlotManager.config.enhancements,
+      paperTradeCount: paperTradeCount,
+    );
 
     // Calculate aggregated metrics
     double netPnl = 0.0;
@@ -107,13 +121,11 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
 
     // Paper vs Live breakdowns
     double paperNet = 0.0;
-    double paperGross = 0.0;
     double paperCharges = 0.0;
     int paperWins = 0;
     int paperTotal = 0;
 
     double liveNet = 0.0;
-    double liveGross = 0.0;
     double liveCharges = 0.0;
     int liveWins = 0;
     int liveTotal = 0;
@@ -126,13 +138,11 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
 
       if (t.isSimulation) {
         paperNet += t.realizedPnl;
-        paperGross += t.grossPnl;
         paperCharges += t.estimatedCharges;
         paperTotal++;
         if (t.realizedPnl > 0) paperWins++;
       } else {
         liveNet += t.realizedPnl;
-        liveGross += t.grossPnl;
         liveCharges += t.estimatedCharges;
         liveTotal++;
         if (t.realizedPnl > 0) liveWins++;
@@ -239,14 +249,14 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
               end: Alignment.bottomRight,
               colors: [
                 AppTheme.surface,
-                (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.12),
+                (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.12),
               ],
             ),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isProfitable
-                  ? AppTheme.primaryNeon.withOpacity(0.5)
-                  : AppTheme.dangerCoral.withOpacity(0.5),
+                  ? AppTheme.primaryNeon.withValues(alpha: 0.5)
+                  : AppTheme.dangerCoral.withValues(alpha: 0.5),
               width: 1.2,
             ),
           ),
@@ -257,7 +267,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'TOTAL NET TAKE-HOME (${_timeFrameLabel})',
+                    'TOTAL NET TAKE-HOME ($_timeFrameLabel)',
                     style: const TextStyle(
                       fontSize: 10,
                       color: AppTheme.textSecondary,
@@ -319,6 +329,8 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
         ),
 
         const SizedBox(height: 12),
+        _buildPerformanceEdgeCard(stats, forwardTestPass, paperTradeCount),
+        const SizedBox(height: 12),
 
         // Paper vs Live Performance Split Cards
         Row(
@@ -330,7 +342,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
                 decoration: BoxDecoration(
                   color: AppTheme.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.warningGold.withOpacity(0.35)),
+                  border: Border.all(color: AppTheme.warningGold.withValues(alpha: 0.35)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -377,7 +389,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
                 decoration: BoxDecoration(
                   color: AppTheme.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.35)),
+                  border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.35)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,7 +527,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSel ? color.withOpacity(0.18) : AppTheme.surface,
+          color: isSel ? color.withValues(alpha: 0.18) : AppTheme.surface,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: isSel ? color : AppTheme.surfaceBorder),
         ),
@@ -526,6 +538,202 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
             fontWeight: FontWeight.bold,
             color: isSel ? color : AppTheme.textSecondary,
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Compact expectancy / drawdown / MFE-capture edge summary for the filtered
+  /// ledger window, plus the forward-test (paper-record) live-trading verdict.
+  Widget _buildPerformanceEdgeCard(
+    TradeStats stats,
+    bool forwardTestPass,
+    int paperTradeCount,
+  ) {
+    final int minPaperTradesForLive =
+        TradeSlotManager.config.enhancements.minPaperTradesForLive;
+    final String forwardTestLabel = forwardTestPass
+        ? 'PASS'
+        : 'BUILDING $paperTradeCount/$minPaperTradesForLive';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppTheme.secondaryCyber.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.insights_outlined,
+                size: 16,
+                color: AppTheme.secondaryCyber,
+              ),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'PERFORMANCE EDGE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              Text(
+                '${stats.totalTrades} CLOSED',
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  color: AppTheme.textMuted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (stats.isEmpty)
+            const Text(
+              'No closed trades in this timeframe',
+              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            ),
+          if (stats.totalTrades > 0) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _buildEdgeChip(
+                  'EXPECTANCY',
+                  '${stats.expectancyR >= 0 ? '+' : ''}${stats.expectancyR.toStringAsFixed(2)}R',
+                  stats.expectancyR >= 0
+                      ? AppTheme.primaryNeon
+                      : AppTheme.dangerCoral,
+                ),
+                _buildEdgeChip(
+                  'PROFIT FACTOR',
+                  stats.profitFactor.toStringAsFixed(2),
+                  stats.profitFactor >= 1.0
+                      ? AppTheme.primaryNeon
+                      : AppTheme.warningGold,
+                ),
+                _buildEdgeChip(
+                  'WIN RATE',
+                  '${stats.winRatePct.toStringAsFixed(0)}%',
+                  AppTheme.secondaryCyber,
+                ),
+                _buildEdgeChip(
+                  'AVG WIN / LOSS R',
+                  '${stats.avgWinR.toStringAsFixed(1)} / ${stats.avgLossR.toStringAsFixed(1)}',
+                  stats.avgWinR >= stats.avgLossR.abs()
+                      ? AppTheme.primaryNeon
+                      : AppTheme.warningGold,
+                ),
+                _buildEdgeChip(
+                  'MAX DRAWDOWN',
+                  '₹${_currencyFormat.format(stats.maxDrawdownInr)} / ${stats.maxDrawdownR.toStringAsFixed(1)}R',
+                  AppTheme.dangerCoral,
+                ),
+                _buildEdgeChip(
+                  'COST RATIO',
+                  '${(stats.costRatio * 100).toStringAsFixed(1)}%',
+                  AppTheme.warningGold,
+                ),
+                _buildEdgeChip(
+                  'MFE CAPTURE',
+                  '${(stats.mfeCapturePct * 100).toStringAsFixed(0)}%',
+                  AppTheme.purpleGlow,
+                ),
+                _buildEdgeChip(
+                  'LONGEST LOSS STREAK',
+                  stats.longestLossStreak.toString(),
+                  AppTheme.textSecondary,
+                ),
+                _buildEdgeChip(
+                  'FORWARD TEST (ALL-TIME)',
+                  forwardTestLabel,
+                  forwardTestPass
+                      ? AppTheme.primaryNeon
+                      : AppTheme.warningGold,
+                ),
+              ],
+            ),
+            if (stats.totalTrades < 20) ...[
+              const SizedBox(height: 8),
+              const Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    size: 12,
+                    color: AppTheme.warningGold,
+                  ),
+                  SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      'Sample too small for statistical confidence',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        color: AppTheme.warningGold,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEdgeChip(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 150),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 8,
+                color: AppTheme.textMuted,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -551,8 +759,8 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isWin
-              ? AppTheme.primaryNeon.withOpacity(0.35)
-              : AppTheme.dangerCoral.withOpacity(0.35),
+              ? AppTheme.primaryNeon.withValues(alpha: 0.35)
+              : AppTheme.dangerCoral.withValues(alpha: 0.35),
         ),
       ),
       child: Column(
@@ -572,7 +780,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: (t.isSimulation ? AppTheme.warningGold : AppTheme.primaryNeon).withOpacity(0.18),
+                      color: (t.isSimulation ? AppTheme.warningGold : AppTheme.primaryNeon).withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
@@ -589,7 +797,7 @@ class _JournalLedgerViewState extends State<JournalLedgerView> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                       decoration: BoxDecoration(
-                        color: AppTheme.purpleGlow.withOpacity(0.18),
+                        color: AppTheme.purpleGlow.withValues(alpha: 0.18),
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: const Text(

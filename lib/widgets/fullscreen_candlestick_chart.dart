@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../models/active_trade.dart';
 import '../theme/app_theme.dart';
@@ -39,7 +38,6 @@ class FullscreenCandlestickChart extends StatefulWidget {
 class _FullscreenCandlestickChartState extends State<FullscreenCandlestickChart> {
   late List<CandleData> _candles;
   int? _scrubIndex;
-  double _scale = 1.0;
 
   @override
   void initState() {
@@ -50,8 +48,6 @@ class _FullscreenCandlestickChartState extends State<FullscreenCandlestickChart>
   List<CandleData> _generateCandles() {
     final entry = widget.trade.entryPrice;
     final current = widget.trade.currentPrice;
-    final sl = widget.trade.stopLossPrice;
-    final target = widget.trade.targetPrice;
 
     final List<CandleData> list = [];
     final now = DateTime.now();
@@ -129,8 +125,8 @@ class _FullscreenCandlestickChartState extends State<FullscreenCandlestickChart>
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                               decoration: BoxDecoration(
                                 color: widget.trade.isSimulation
-                                    ? AppTheme.warningGold.withOpacity(0.2)
-                                    : AppTheme.primaryNeon.withOpacity(0.2),
+                                    ? AppTheme.warningGold.withValues(alpha: 0.2)
+                                    : AppTheme.primaryNeon.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -155,10 +151,10 @@ class _FullscreenCandlestickChartState extends State<FullscreenCandlestickChart>
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.18),
+                      color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.5),
+                        color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.5),
                       ),
                     ),
                     child: Column(
@@ -298,7 +294,7 @@ class _FullscreenCandlestickChartState extends State<FullscreenCandlestickChart>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(color: color.withOpacity(0.85), fontSize: 9.5, fontWeight: FontWeight.w800)),
+        Text(label, style: TextStyle(color: color.withValues(alpha: 0.85), fontSize: 9.5, fontWeight: FontWeight.w800)),
         const SizedBox(height: 2),
         Text(value, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900)),
       ],
@@ -346,7 +342,7 @@ class _FullscreenCandlePainter extends CustomPainter {
 
     // Draw Subtle Grid Lines
     final gridPaint = Paint()
-      ..color = Colors.white.withOpacity(0.06)
+      ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 1.0;
 
     for (int i = 1; i <= 5; i++) {
@@ -369,8 +365,8 @@ class _FullscreenCandlePainter extends CustomPainter {
 
       final vPaint = Paint()
         ..color = c.isBullish
-            ? AppTheme.primaryNeon.withOpacity(0.25)
-            : AppTheme.dangerCoral.withOpacity(0.25);
+            ? AppTheme.primaryNeon.withValues(alpha: 0.25)
+            : AppTheme.dangerCoral.withValues(alpha: 0.25);
       canvas.drawRect(vRect, vPaint);
     }
 
@@ -405,15 +401,21 @@ class _FullscreenCandlePainter extends CustomPainter {
 
     final path9 = Path();
     for (int i = 0; i < ema9Points.length; i++) {
-      if (i == 0) path9.moveTo(ema9Points[i].dx, ema9Points[i].dy);
-      else path9.lineTo(ema9Points[i].dx, ema9Points[i].dy);
+      if (i == 0) {
+        path9.moveTo(ema9Points[i].dx, ema9Points[i].dy);
+      } else {
+        path9.lineTo(ema9Points[i].dx, ema9Points[i].dy);
+      }
     }
     canvas.drawPath(path9, ema9Paint);
 
     final path21 = Path();
     for (int i = 0; i < ema21Points.length; i++) {
-      if (i == 0) path21.moveTo(ema21Points[i].dx, ema21Points[i].dy);
-      else path21.lineTo(ema21Points[i].dx, ema21Points[i].dy);
+      if (i == 0) {
+        path21.moveTo(ema21Points[i].dx, ema21Points[i].dy);
+      } else {
+        path21.lineTo(ema21Points[i].dx, ema21Points[i].dy);
+      }
     }
     canvas.drawPath(path21, ema21Paint);
 
@@ -430,7 +432,7 @@ class _FullscreenCandlePainter extends CustomPainter {
 
       // Wick
       final wickPaint = Paint()
-        ..color = candleColor.withOpacity(0.9)
+        ..color = candleColor.withValues(alpha: 0.9)
         ..strokeWidth = 1.2;
       canvas.drawLine(Offset(x, yHigh), Offset(x, yLow), wickPaint);
 
@@ -455,7 +457,7 @@ class _FullscreenCandlePainter extends CustomPainter {
     final lastY = getY(trade.currentPrice);
 
     final pulsePaint = Paint()
-      ..color = (trade.realizedPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.35);
+      ..color = (trade.realizedPnl >= 0 ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.35);
     canvas.drawCircle(Offset(lastX, lastY), 10, pulsePaint);
 
     final dotPaint = Paint()
@@ -480,7 +482,7 @@ class _FullscreenCandlePainter extends CustomPainter {
 
   void _drawHorizontalLevel(Canvas canvas, double width, double y, String label, String price, Color color) {
     final linePaint = Paint()
-      ..color = color.withOpacity(0.7)
+      ..color = color.withValues(alpha: 0.7)
       ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke;
 

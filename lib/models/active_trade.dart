@@ -27,6 +27,8 @@ class ActiveTrade {
   final int staggerStage; // 0 = full, 1 = stage 1 banked (+1.2R), 2 = stage 2 banked (+2.0R)
   final String segment; // 'NSE' or 'NFO'
   final double entrySpot; // Underlying index spot price at entry (for F&O Delta pricing)
+  final double mfeR; // Max favourable excursion in R (Phase-4 analytics)
+  final double maeR; // Max adverse excursion in R (Phase-4 analytics)
 
   ActiveTrade({
     required this.orderId,
@@ -55,6 +57,8 @@ class ActiveTrade {
     this.staggerStage = 0,
     this.segment = 'NSE',
     this.entrySpot = 0.0,
+    this.mfeR = 0.0,
+    this.maeR = 0.0,
   }) : initialQuantity = initialQuantity ?? quantity;
 
   bool get isOptionTrade =>
@@ -121,6 +125,8 @@ class ActiveTrade {
     'staggerStage': staggerStage,
     'segment': segment,
     'entrySpot': entrySpot,
+    'mfeR': mfeR,
+    'maeR': maeR,
   };
 
   factory ActiveTrade.fromJson(Map<String, dynamic> json) => ActiveTrade(
@@ -150,6 +156,8 @@ class ActiveTrade {
     staggerStage: json['staggerStage'] ?? 0,
     segment: json['segment'] ?? 'NSE',
     entrySpot: (json['entrySpot'] as num?)?.toDouble() ?? 0.0,
+    mfeR: (json['mfeR'] as num?)?.toDouble() ?? 0.0,
+    maeR: (json['maeR'] as num?)?.toDouble() ?? 0.0,
   );
 
   ActiveTrade copyWith({
@@ -169,6 +177,8 @@ class ActiveTrade {
     int? staggerStage,
     String? segment,
     double? entrySpot,
+    double? mfeR,
+    double? maeR,
   }) {
     return ActiveTrade(
       orderId: orderId,
@@ -197,6 +207,8 @@ class ActiveTrade {
       staggerStage: staggerStage ?? this.staggerStage,
       segment: segment ?? this.segment,
       entrySpot: entrySpot ?? this.entrySpot,
+      mfeR: mfeR ?? this.mfeR,
+      maeR: maeR ?? this.maeR,
     );
   }
 }

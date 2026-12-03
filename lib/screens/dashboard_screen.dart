@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -56,7 +57,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _isLoading = false;
   bool _isSilentRefreshing = false;
   DateTime? _lastDataFetchTime;
-  bool _simulateTrigger = false;
+  final bool _simulateTrigger = false;
   StockCandidate? _topCandidate;
   List<StockCandidate> _runnersUp = [];
 
@@ -145,6 +146,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _config,
         simulateTrigger: _simulateTrigger,
         rewardRisk: _rewardRisk,
+        tradingConfig: TradeSlotManager.config,
       );
 
       final activeIndex = (!TradeSlotManager.config.enableBankNiftyOptions && TradeSlotManager.config.enableNiftyOptions)
@@ -167,6 +169,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               sym,
               _config,
               rewardRisk: _rewardRisk,
+              tradingConfig: TradeSlotManager.config,
             )),
       );
 
@@ -230,6 +233,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _config,
       simulateTrigger: _simulateTrigger,
       rewardRisk: _rewardRisk,
+      tradingConfig: TradeSlotManager.config,
     );
 
     final activeIndex = (!TradeSlotManager.config.enableBankNiftyOptions && TradeSlotManager.config.enableNiftyOptions)
@@ -251,6 +255,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             sym,
             _config,
             rewardRisk: _rewardRisk,
+            tradingConfig: TradeSlotManager.config,
           )),
     );
 
@@ -347,11 +352,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           targetPrice: c.targetPrice,
           leverage: _config.leverage,
           trailingSlJump: c.trailingSlJump,
-          maxRiskCap: TradeSlotManager.config.maxDailyLoss,
+          maxRiskCap: (_capitalBudget * TradeSlotManager.config.enhancements.riskPerTradePct / 100)
+              .clamp(25.0, math.max(25.0, TradeSlotManager.config.maxDailyLoss))
+              .toDouble(),
         );
 
         TradeSlotManager.attemptAutoExecute(
           candidate: c,
+          capitalBudget: _capitalBudget,
           quantity: sizing['sharesMis'] ?? 1,
           entryPrice: c.entryPrice,
           stopLoss: c.stopLoss,
@@ -600,7 +608,7 @@ Cutoff: 15:15 IST Mandatory
               Expanded(
                 child: ListView.separated(
                   itemCount: _config.symbols.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, idx) {
                     final sym = _config.symbols[idx];
                     final name = TradingEngine.getName(sym);
@@ -633,6 +641,7 @@ Cutoff: 15:15 IST Mandatory
                           _config,
                           simulateTrigger: _simulateTrigger,
                           rewardRisk: _rewardRisk,
+                          tradingConfig: TradeSlotManager.config,
                         );
                         if (mounted) {
                           setState(() {
@@ -689,7 +698,7 @@ Cutoff: 15:15 IST Mandatory
                       style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                     value: AlertService.alertsEnabled,
-                    activeColor: AppTheme.primaryNeon,
+                    activeThumbColor: AppTheme.primaryNeon,
                     onChanged: (val) async {
                       setModalState(() => AlertService.alertsEnabled = val);
                       await AlertService.savePreferences();
@@ -701,7 +710,7 @@ Cutoff: 15:15 IST Mandatory
                     dense: true,
                     title: const Text('Breakout Confirmed', style: TextStyle(fontSize: 13)),
                     value: AlertService.breakoutAlerts,
-                    activeColor: AppTheme.primaryNeon,
+                    activeThumbColor: AppTheme.primaryNeon,
                     onChanged: AlertService.alertsEnabled
                         ? (val) async {
                             setModalState(() => AlertService.breakoutAlerts = val);
@@ -714,7 +723,7 @@ Cutoff: 15:15 IST Mandatory
                     dense: true,
                     title: const Text('Proximity (< 0.25% Warning)', style: TextStyle(fontSize: 13)),
                     value: AlertService.proximityAlerts,
-                    activeColor: AppTheme.secondaryCyber,
+                    activeThumbColor: AppTheme.secondaryCyber,
                     onChanged: AlertService.alertsEnabled
                         ? (val) async {
                             setModalState(() => AlertService.proximityAlerts = val);
@@ -816,7 +825,7 @@ Cutoff: 15:15 IST Mandatory
                 width: 28,
                 height: 28,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const Icon(Icons.radar, color: AppTheme.primaryNeon, size: 24),
+                errorBuilder: (_, _, _) => const Icon(Icons.radar, color: AppTheme.primaryNeon, size: 24),
               ),
             ),
             const SizedBox(width: 8),
@@ -845,9 +854,9 @@ Cutoff: 15:15 IST Mandatory
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
             margin: const EdgeInsets.only(right: 3),
             decoration: BoxDecoration(
-              color: AppTheme.primaryNeon.withOpacity(0.12),
+              color: AppTheme.primaryNeon.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.35)),
+              border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.35)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -878,9 +887,9 @@ Cutoff: 15:15 IST Mandatory
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             margin: const EdgeInsets.only(right: 2),
             decoration: BoxDecoration(
-              color: modeColor.withOpacity(0.14),
+              color: modeColor.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: modeColor.withOpacity(0.4)),
+              border: Border.all(color: modeColor.withValues(alpha: 0.4)),
             ),
             child: Text(
               cfg.executionModeLabel,
@@ -1034,7 +1043,9 @@ Cutoff: 15:15 IST Mandatory
             targetPrice: candidate.targetPrice,
             leverage: _config.leverage,
             trailingSlJump: candidate.trailingSlJump,
-            maxRiskCap: TradeSlotManager.config.maxDailyLoss,
+            maxRiskCap: (_capitalBudget * TradeSlotManager.config.enhancements.riskPerTradePct / 100)
+              .clamp(25.0, math.max(25.0, TradeSlotManager.config.maxDailyLoss))
+              .toDouble(),
           )
         : null;
 
@@ -1119,7 +1130,7 @@ Cutoff: 15:15 IST Mandatory
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: AppTheme.dangerCoral.withOpacity(0.22),
+            color: AppTheme.dangerCoral.withValues(alpha: 0.22),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: AppTheme.dangerCoral, width: 1.8),
           ),
@@ -1170,7 +1181,7 @@ Cutoff: 15:15 IST Mandatory
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: AppTheme.primaryNeon.withOpacity(0.15),
+            color: AppTheme.primaryNeon.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: AppTheme.primaryNeon, width: 1.2),
           ),
@@ -1197,7 +1208,7 @@ Cutoff: 15:15 IST Mandatory
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: AppTheme.dangerCoral.withOpacity(0.15),
+            color: AppTheme.dangerCoral.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: AppTheme.dangerCoral, width: 1.2),
           ),
@@ -1224,7 +1235,7 @@ Cutoff: 15:15 IST Mandatory
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: AppTheme.warningGold.withOpacity(0.15),
+            color: AppTheme.warningGold.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: AppTheme.warningGold, width: 1.2),
           ),
@@ -1260,9 +1271,9 @@ Cutoff: 15:15 IST Mandatory
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: color.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withOpacity(0.45)),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1364,9 +1375,9 @@ Cutoff: 15:15 IST Mandatory
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
           decoration: BoxDecoration(
-            color: selected ? color.withOpacity(0.16) : Colors.transparent,
+            color: selected ? color.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
-            border: selected ? Border.all(color: color.withOpacity(0.5)) : null,
+            border: selected ? Border.all(color: color.withValues(alpha: 0.5)) : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1427,7 +1438,7 @@ Cutoff: 15:15 IST Mandatory
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _runnersUp.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (ctx, idx) {
                 final r = _runnersUp[idx];
                 final isUp = r.changePct >= 0;
@@ -1440,12 +1451,12 @@ Cutoff: 15:15 IST Mandatory
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: isFocused
-                          ? AppTheme.primaryNeon.withOpacity(0.12)
+                          ? AppTheme.primaryNeon.withValues(alpha: 0.12)
                           : AppTheme.surface,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: r.isTriggered
-                            ? AppTheme.primaryNeon.withOpacity(0.6)
+                            ? AppTheme.primaryNeon.withValues(alpha: 0.6)
                             : (isFocused ? AppTheme.primaryNeon : AppTheme.surfaceBorder),
                       ),
                     ),
@@ -1495,6 +1506,35 @@ Cutoff: 15:15 IST Mandatory
     );
   }
 
+  /// Compact 0–10 A+ setup-score badge: green >= 8, amber 4–7, red <= 3.
+  Widget _buildEligibilityBadge(int score) {
+    final Color color = score >= 8
+        ? AppTheme.primaryNeon
+        : (score <= 3 ? AppTheme.dangerCoral : AppTheme.warningGold);
+    final String grade = score >= 9
+        ? 'A+'
+        : (score >= 7 ? 'A' : (score >= 5 ? 'B' : 'C'));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.verified_outlined, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            '$grade $score/10',
+            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHeroStockCard(StockCandidate c) {
     final isTriggered = c.isTriggered;
     final isUp = c.changePct >= 0;
@@ -1505,15 +1545,19 @@ Cutoff: 15:15 IST Mandatory
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Overflow-safe badge row: wraps on narrow 360dp screens.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                   decoration: BoxDecoration(
-                    color: AppTheme.warningGold.withOpacity(0.16),
+                    color: AppTheme.warningGold.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: AppTheme.warningGold.withOpacity(0.45)),
+                    border: Border.all(color: AppTheme.warningGold.withValues(alpha: 0.45)),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1527,10 +1571,11 @@ Cutoff: 15:15 IST Mandatory
                     ],
                   ),
                 ),
+                _buildEligibilityBadge(c.eligibilityScore),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                   decoration: BoxDecoration(
-                    color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withOpacity(0.16),
+                    color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold),
                   ),
@@ -1598,10 +1643,10 @@ Cutoff: 15:15 IST Mandatory
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withOpacity(0.1),
+                color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withOpacity(0.35),
+                  color: (isTriggered ? AppTheme.primaryNeon : AppTheme.warningGold).withValues(alpha: 0.35),
                 ),
               ),
               child: Row(
@@ -1625,6 +1670,52 @@ Cutoff: 15:15 IST Mandatory
                 ],
               ),
             ),
+            if (c.blockedGateReasons.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              // Compact, overflow-safe gate verdicts so the user can see WHY a
+              // setup was skipped by the autonomous engine.
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  ...c.blockedGateReasons.take(4).map(
+                        (String reason) => Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppTheme.dangerCoral.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: AppTheme.dangerCoral.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(
+                            reason,
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.dangerCoral,
+                            ),
+                          ),
+                        ),
+                      ),
+                  if (c.blockedGateReasons.length > 4)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: AppTheme.surfaceBorder),
+                      ),
+                      child: Text(
+                        '+${c.blockedGateReasons.length - 4} more',
+                        style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 6,
@@ -1641,11 +1732,11 @@ Cutoff: 15:15 IST Mandatory
                     child: Text(s, style: const TextStyle(fontSize: 10, color: AppTheme.secondaryCyber)),
                   );
                 }),
-                if (c.isWhaleActive)
+                if (TradeSlotManager.config.enableWhaleAlerts && c.isWhaleActive)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryNeon.withOpacity(0.18),
+                      color: AppTheme.primaryNeon.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: AppTheme.primaryNeon, width: 1.2),
                     ),
@@ -1660,29 +1751,29 @@ Cutoff: 15:15 IST Mandatory
                       ],
                     ),
                   ),
-                if (c.vwap != null && c.vwap! > 0)
+                if (c.vwap > 0)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: AppTheme.secondaryCyber.withOpacity(0.15),
+                      color: AppTheme.secondaryCyber.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppTheme.secondaryCyber.withOpacity(0.4)),
+                      border: Border.all(color: AppTheme.secondaryCyber.withValues(alpha: 0.4)),
                     ),
                     child: Text(
-                      'VWAP ₹${c.vwap!.toStringAsFixed(1)} (${c.vwapDistancePct >= 0 ? "+" : ""}${c.vwapDistancePct.toStringAsFixed(2)}%)',
+                      'VWAP ₹${c.vwap.toStringAsFixed(1)} (${c.vwapDistancePct >= 0 ? "+" : ""}${c.vwapDistancePct.toStringAsFixed(2)}%)',
                       style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: AppTheme.secondaryCyber),
                     ),
                   ),
-                if (c.ema9 != null && c.ema9! > 0)
+                if (c.ema9 > 0)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: AppTheme.warningGold.withOpacity(0.14),
+                      color: AppTheme.warningGold.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppTheme.warningGold.withOpacity(0.4)),
+                      border: Border.all(color: AppTheme.warningGold.withValues(alpha: 0.4)),
                     ),
                     child: Text(
-                      '5m EMA-9 ₹${c.ema9!.toStringAsFixed(1)}',
+                      '5m EMA-9 ₹${c.ema9.toStringAsFixed(1)}',
                       style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: AppTheme.warningGold),
                     ),
                   ),
@@ -1823,7 +1914,7 @@ Cutoff: 15:15 IST Mandatory
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderColor.withOpacity(0.55), width: 1.4),
+        border: Border.all(color: borderColor.withValues(alpha: 0.55), width: 1.4),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1844,7 +1935,7 @@ Cutoff: 15:15 IST Mandatory
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: borderColor.withOpacity(0.16),
+                  color: borderColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
@@ -1917,7 +2008,7 @@ Cutoff: 15:15 IST Mandatory
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              color: isLive ? AppTheme.primaryNeon.withOpacity(0.12) : AppTheme.warningGold.withOpacity(0.12),
+              color: isLive ? AppTheme.primaryNeon.withValues(alpha: 0.12) : AppTheme.warningGold.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: isLive ? AppTheme.primaryNeon : AppTheme.warningGold,
@@ -1966,7 +2057,7 @@ Cutoff: 15:15 IST Mandatory
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppTheme.primaryNeon,
-                    side: BorderSide(color: AppTheme.primaryNeon.withOpacity(0.5)),
+                    side: BorderSide(color: AppTheme.primaryNeon.withValues(alpha: 0.5)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
@@ -2105,13 +2196,13 @@ Cutoff: 15:15 IST Mandatory
               gradient: LinearGradient(
                 colors: [
                   AppTheme.surface,
-                  heroColor.withOpacity(0.10),
+                  heroColor.withValues(alpha: 0.10),
                 ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: heroColor.withOpacity(0.55), width: 1.4),
+              border: Border.all(color: heroColor.withValues(alpha: 0.55), width: 1.4),
             ),
             child: Column(
               children: [
@@ -2124,7 +2215,7 @@ Cutoff: 15:15 IST Mandatory
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: heroColor.withOpacity(0.16),
+                              color: heroColor.withValues(alpha: 0.16),
                               shape: BoxShape.circle,
                             ),
                             child: Icon(
@@ -2167,7 +2258,7 @@ Cutoff: 15:15 IST Mandatory
                           ),
                           Switch(
                             value: cfg.isAutoPaperTrading,
-                            activeColor: AppTheme.warningGold,
+                            activeThumbColor: AppTheme.warningGold,
                             onChanged: (val) async {
                               await TradeSlotManager.updateConfig(
                                 cfg.copyWith(isAutoPaperTrading: val, isLiveTrading: false),
@@ -2299,7 +2390,7 @@ Cutoff: 15:15 IST Mandatory
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: AppTheme.secondaryCyber.withOpacity(0.16),
+                                color: AppTheme.secondaryCyber.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: const FittedBox(
@@ -2367,7 +2458,7 @@ Cutoff: 15:15 IST Mandatory
                   decoration: BoxDecoration(
                     color: AppTheme.surfaceElevated,
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: AppTheme.primaryNeon.withOpacity(0.3)),
+                    border: Border.all(color: AppTheme.primaryNeon.withValues(alpha: 0.3)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,

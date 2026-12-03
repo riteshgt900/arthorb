@@ -45,8 +45,8 @@ class TradingViewPositionChart extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: isProfitable
-                ? AppTheme.primaryNeon.withOpacity(0.35)
-                : AppTheme.dangerCoral.withOpacity(0.35),
+                ? AppTheme.primaryNeon.withValues(alpha: 0.35)
+                : AppTheme.dangerCoral.withValues(alpha: 0.35),
             width: 1.2,
           ),
         ),
@@ -70,7 +70,7 @@ class TradingViewPositionChart extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.6),
+                    color: Colors.black.withValues(alpha: 0.6),
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(color: Colors.white12),
                   ),
@@ -101,7 +101,7 @@ class TradingViewPositionChart extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.55),
+                    color: Colors.black.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: const Row(
@@ -126,7 +126,7 @@ class TradingViewPositionChart extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: (isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral)
-                      .withOpacity(0.18),
+                      .withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isProfitable ? AppTheme.primaryNeon : AppTheme.dangerCoral,
@@ -209,7 +209,7 @@ class _TradingViewChartPainter extends CustomPainter {
 
     // 1. Draw subtle background grid lines
     final gridPaint = Paint()
-      ..color = const Color(0xFF141C2E).withOpacity(0.5)
+      ..color = const Color(0xFF141C2E).withValues(alpha: 0.5)
       ..strokeWidth = 0.8;
 
     for (int i = 1; i <= 3; i++) {
@@ -280,8 +280,8 @@ class _TradingViewChartPainter extends CustomPainter {
           Offset(0, toCanvasY(maxY)),
           Offset(0, size.height),
           [
-            (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.24),
-            (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.0),
+            (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.24),
+            (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.0),
           ],
         );
       canvas.drawPath(areaPath, areaPaint);
@@ -301,7 +301,7 @@ class _TradingViewChartPainter extends CustomPainter {
       canvas.drawCircle(
         Offset(liveX, liveY),
         8.0,
-        Paint()..color = (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withOpacity(0.35),
+        Paint()..color = (isWin ? AppTheme.primaryNeon : AppTheme.dangerCoral).withValues(alpha: 0.35),
       );
       // Inner Dot
       canvas.drawCircle(
@@ -326,7 +326,7 @@ class _TradingViewChartPainter extends CustomPainter {
     required bool isDashed,
   }) {
     final linePaint = Paint()
-      ..color = color.withOpacity(0.85)
+      ..color = color.withValues(alpha: 0.85)
       ..strokeWidth = 1.0;
 
     if (isDashed) {
@@ -348,12 +348,12 @@ class _TradingViewChartPainter extends CustomPainter {
 
     canvas.drawRRect(
       badgeRect,
-      Paint()..color = color.withOpacity(0.18),
+      Paint()..color = color.withValues(alpha: 0.18),
     );
     canvas.drawRRect(
       badgeRect,
       Paint()
-        ..color = color.withOpacity(0.7)
+        ..color = color.withValues(alpha: 0.7)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8,
     );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -6,12 +7,15 @@ import '../models/active_trade.dart';
 import '../models/market.dart';
 import '../models/trading_config.dart';
 import 'alert_service.dart';
+import 'analytics_service.dart';
 import 'angel_api_service.dart';
 import 'brokerage_calculator.dart';
 import 'option_chain_service.dart';
+import 'order_reconciliation_service.dart';
 import 'scrip_master_service.dart';
 import 'smart_stream_service.dart';
 import 'storage_service.dart';
+import 'trade_eligibility.dart';
 import 'trading_engine.dart';
 import 'widget_sync_service.dart';
 
@@ -34,6 +38,7 @@ class TradeSlotManager {
   static const String _prefsHistoryKey = 'arthorb_trade_history';
   static const String _prefsAllLedgerKey = 'arthorb_all_trade_ledger';
   static const String _prefsSessionDateKey = 'arthorb_session_date';
+  static const String _prefsBracketlessKey = 'arthorb_bracketless_entry_ids';
 
   static TradingConfig config = TradingConfig();
   static final List<ActiveTrade> activeTrades = [];
@@ -50,6 +55,35 @@ class TradeSlotManager {
   // Behavioral Discipline & Anti-Tilt Circuit State
   static int consecutiveLossesToday = 0;
   static DateTime? antiTiltCooldownUntil;
+
+  // Phase 0–4 enhancement runtime state (forward-test gate cache, self square-off
+  // latch, stale-feed alert throttle). Reset daily / on config changes only.
+  static bool _forwardTestGateBlockedCache = false;
+  static DateTime? _forwardTestGateCacheAt;
+  static const Duration _forwardTestGateCacheTtl = Duration(seconds: 60);
+  static bool _selfSquareOffTriggered = false;
+  static String? _selfSquareOffSessionDate;
+  static DateTime? _selfSquareOffNoticeAt;
+  static DateTime? _lastStaleFeedAlertAt;
+
+  /// Order ids that were entered NORMAL/LIMIT (no broker bracket). These need an
+  /// app-triggered broker exit at target/SL; ROBO bracket exits stay broker-side.
+  static final Set<String> _bracketlessEntryOrderIds = {};
+
+  // Live-money safety latches (B1/B3/M2/M6):
+  //  * _entryInFlight   – held synchronously around the slow live placement path.
+  //  * _squareOffInFlight – prevents overlapping 15:05/15:15 sweep loops.
+  //  * _pendingExitUniqueOrderIds – exit order already placed, awaiting terminal
+  //    confirmation; never place a second exit while one is working.
+  //  * _exitRetryAt / _exitFailureAlertAt – per-trade retry + alert throttles.
+  static bool _entryInFlight = false;
+  static bool _squareOffInFlight = false;
+  static final Map<String, String> _pendingExitUniqueOrderIds = {};
+  static final Map<String, DateTime> _exitRetryAt = {};
+  static final Map<String, DateTime> _exitFailureAlertAt = {};
+  static DateTime? _protectiveStopAlertAt;
+  static const Duration _exitRetryDelay = Duration(seconds: 12);
+  static const Duration _exitAlertThrottle = Duration(seconds: 60);
 
   static final List<VoidCallback> _listeners = [];
   static Timer? _activeMonitorTimer;
@@ -99,6 +133,459 @@ class TradeSlotManager {
     return DateFormat('yyyy-MM-dd').format(ist);
   }
 
+  // ─────────────── Phase 0–4 enhancement helpers (all additive) ───────────────
+
+  /// Phase-4 forward-test gate for LIVE auto entries only.
+  ///
+  /// Live auto-trading stays locked until the permanent ledger shows statistically
+  /// meaningful PAPER results (min paper trades / expectancy / profit factor).
+  /// Cached for 60 s because it scans the whole ledger; [updateConfig] clears it.
+  static bool _forwardTestGateBlocked() {
+    if (!config.isLiveArmed || !config.enhancements.enableExpectancyGate) return false;
+    final now = DateTime.now();
+    final cachedAt = _forwardTestGateCacheAt;
+    if (cachedAt != null && now.difference(cachedAt) < _forwardTestGateCacheTtl) {
+      return _forwardTestGateBlockedCache;
+    }
+    var blocked = false;
+    try {
+      final stats = AnalyticsService.compute(allTradeLedger);
+      final paperTradeCount = allTradeLedger.where((t) => t.isSimulation).length;
+      blocked = !AnalyticsService.passesForwardTestGate(
+        stats,
+        config.enhancements,
+        paperTradeCount: paperTradeCount,
+      );
+    } catch (e) {
+      // Analytics must never brick the terminal: fail open, hard risk caps still apply.
+      debugPrint('[TradeSlotManager] Forward-test gate error: $e');
+      blocked = false;
+    }
+    _forwardTestGateBlockedCache = blocked;
+    _forwardTestGateCacheAt = now;
+    return blocked;
+  }
+
+  static String get _forwardTestGateMessage =>
+      'Forward-test gate: live auto-entry locked until ≥${config.enhancements.minPaperTradesForLive} paper trades '
+      'show expectancy ≥ +${config.enhancements.minExpectancyR.toStringAsFixed(2)}R and '
+      'profit factor ≥ ${config.enhancements.minProfitFactor.toStringAsFixed(2)}.';
+
+  /// Clears once-per-session latches when the IST trading date rolls over.
+  static void _resetEnhancementDailyStateIfNeeded(String todayIstDate) {
+    if (_selfSquareOffSessionDate == todayIstDate) return;
+    _selfSquareOffSessionDate = todayIstDate;
+    _selfSquareOffTriggered = false;
+    _selfSquareOffNoticeAt = null;
+    _lastStaleFeedAlertAt = null;
+    _forwardTestGateCacheAt = null;
+  }
+
+  /// Phase-2 pre-trade margin check (entries only — exits bypass every precheck).
+  ///
+  /// Returns a human-readable failure, or null when the order may proceed.
+  /// Network/API exceptions and an unpriced basket fail OPEN (a broker hiccup must
+  /// never deadlock entries); only a known numeric margin above available RMS cash
+  /// fails CLOSED.
+  static Future<String?> _marginPrecheckFailure({
+    required String tradingSymbol,
+    required String exchange,
+    required String symbolToken,
+    required int quantity,
+    required double price,
+  }) async {
+    if (!config.enhancements.enableMarginPrecheck) return null;
+    try {
+      final cash = await AngelApiService.getAvailableCash(config);
+      if (cash == null || cash <= 0) return null; // RMS unavailable -> do not block
+      final requiredMargin = await AngelApiService.getMarginRequired(
+        config: config,
+        legs: [
+          <String, dynamic>{
+            'exchange': exchange,
+            'qty': quantity,
+            'price': price,
+            'productType': 'INTRADAY',
+            'token': symbolToken,
+            'tradeType': 'BUY',
+          },
+        ],
+      );
+      if (requiredMargin == null) {
+        // Basket-margin API returned no number (transport failure, auth hiccup or
+        // unsupported leg shape). Fail OPEN: the legacy premium-vs-RMS check above
+        // already ran, and a margin-API outage must never deadlock live entries.
+        debugPrint(
+          '[TradeSlotManager] Margin precheck skipped for $tradingSymbol: required margin unavailable.',
+        );
+        return null;
+      }
+      if (requiredMargin > cash) {
+        return 'Margin precheck: $tradingSymbol needs ₹${requiredMargin.toStringAsFixed(0)} margin but only ₹${cash.toStringAsFixed(0)} is available.';
+      }
+    } catch (_) {
+      return null; // hiccup -> fail open
+    }
+    return null;
+  }
+
+  /// Phase-2 verify-before-trust: waits for a terminal broker status and returns a
+  /// failure message when the entry was REJECTED/CANCELLED by the broker, else null.
+  static Future<String?> _reconciliationFailure(AngelOrderResult orderResult) async {
+    if (!config.enhancements.enableOrderReconciliation) return null;
+    final uniqueOrderId = (orderResult.uniqueOrderId ?? '').trim();
+    if (uniqueOrderId.isEmpty) return null;
+    try {
+      final details = await OrderReconciliationService.awaitTerminalStatus(
+        uniqueOrderId: uniqueOrderId,
+        fetchOrderDetails: (id) =>
+            AngelApiService.getOrderDetails(config: config, uniqueOrderId: id),
+      );
+      if (details == null) return null;
+      final status = '${details['status'] ?? details['orderstatus'] ?? ''}'.trim().toUpperCase();
+      if (status.isEmpty) return null;
+      if (!OrderReconciliationService.isTerminalStatus(status)) return null;
+      if (status == 'REJECTED' || status == 'CANCELLED' || status.startsWith('AB')) {
+        final brokerText = '${details['text'] ?? details['message'] ?? status}';
+        return 'Broker rejected order $uniqueOrderId: $brokerText';
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// True when a live entry order is confirmed FILLED (terminal COMPLETE).
+  ///
+  /// Protects the broker-side SL-M placement below: a resting protective SELL on
+  /// an unfilled entry could open a naked short. Returns true when the broker
+  /// gives no unique order id to verify (legacy ack-only response).
+  static Future<bool> _entryFillConfirmed(AngelOrderResult entryOrder) async {
+    final uniqueOrderId = (entryOrder.uniqueOrderId ?? '').trim();
+    if (uniqueOrderId.isEmpty) return true;
+    try {
+      final details = await OrderReconciliationService.awaitTerminalStatus(
+        uniqueOrderId: uniqueOrderId,
+        timeout: const Duration(seconds: 8),
+        fetchOrderDetails: (id) =>
+            AngelApiService.getOrderDetails(config: config, uniqueOrderId: id),
+      );
+      final status = '${details?['status'] ?? details?['orderstatus'] ?? ''}'
+          .trim()
+          .toUpperCase();
+      return status == 'COMPLETE' ||
+          status == 'COMPLETED' ||
+          status == 'FULLY EXECUTED';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// True when the broker has already executed the protective stop order.
+  static Future<bool> _protectiveStopExecuted(String orderRef) async {
+    if (orderRef.isEmpty) return false;
+    try {
+      final details = await AngelApiService.getOrderDetails(
+        config: config,
+        uniqueOrderId: orderRef,
+      );
+      final status = '${details?['status'] ?? details?['orderstatus'] ?? ''}'
+          .trim()
+          .toUpperCase();
+      return status == 'COMPLETE' ||
+          status == 'COMPLETED' ||
+          status == 'FULLY EXECUTED';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Encodes both broker ids plus the SmartAPI order tag of a protective stop as
+  /// `orderId|uniqueOrderId|orderTag` (cancel needs the order id, status polling
+  /// needs the unique order id, modify must echo the original tag back).
+  static String _encodeProtectiveStopRef(AngelOrderResult res, String orderTag) {
+    final orderId = (res.orderId ?? '').trim();
+    final uniqueOrderId = (res.uniqueOrderId ?? '').trim();
+    if (orderId.isEmpty && uniqueOrderId.isEmpty) return '';
+    return '$orderId|$uniqueOrderId|${orderTag.trim()}';
+  }
+
+  static String _protectiveStopOrderIdPart(String ref) {
+    final sep = ref.indexOf('|');
+    return sep < 0 ? ref : ref.substring(0, sep);
+  }
+
+  static String _protectiveStopUniqueIdPart(String ref) {
+    final first = ref.indexOf('|');
+    if (first < 0) return ref;
+    final second = ref.indexOf('|', first + 1);
+    return second < 0 ? ref.substring(first + 1) : ref.substring(first + 1, second);
+  }
+
+  /// Original SmartAPI `ordertag` of the protective stop ('' for legacy refs).
+  static String _protectiveStopTagPart(String ref) {
+    final first = ref.indexOf('|');
+    if (first < 0) return '';
+    final second = ref.indexOf('|', first + 1);
+    return second < 0 ? '' : ref.substring(second + 1).trim();
+  }
+
+  /// Phase-2 broker-side safety net: place an SL-M protective stop after a
+  /// CONFIRMED live fill and return its encoded id reference. The in-app OCO is
+  /// intentionally NOT touched or cancelled. Never throws; failures leave
+  /// monitoring to the app.
+  static Future<String?> _protectiveStopOrderId({
+    required bool fillConfirmed,
+    required String tradingSymbol,
+    required String symbolToken,
+    required int quantity,
+    required double triggerPrice,
+    required String orderTag,
+  }) async {
+    if (!config.enhancements.enableProtectiveStop || !fillConfirmed) return null;
+    try {
+      final res = await AngelApiService.placeProtectiveStopOrder(
+        config: config,
+        tradingSymbol: tradingSymbol,
+        symbolToken: symbolToken,
+        action: 'SELL',
+        quantity: quantity,
+        triggerPrice: ScripMasterService.roundToTick(triggerPrice),
+        orderTag: orderTag,
+      );
+      if (res.success) {
+        final ref = _encodeProtectiveStopRef(res, orderTag);
+        return ref.isEmpty ? null : ref;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// B1: keep the resting broker SL-M in sync with every local stop-loss move.
+  ///
+  /// Auto-breakeven / profit-lock / technical trail / manual BE all mutate
+  /// [ActiveTrade.stopLossPrice] in the app; without this the broker stop stays
+  /// at the ORIGINAL price while the app books the trade out locally, leaving an
+  /// orphaned live position. On modify failure the resting stop is CANCELLED and
+  /// cleared (a wrong-price stop must never fire) and a throttled alert is sent.
+  /// Never throws.
+  static Future<void> _syncProtectiveStop(ActiveTrade trade, double newStop) async {
+    if (trade.isSimulation) return;
+    final ref = (trade.stopLossOrderId ?? '').trim();
+    if (ref.isEmpty) return;
+    final orderId = _protectiveStopOrderIdPart(ref);
+    if (orderId.isEmpty) return;
+    final storedTag = _protectiveStopTagPart(ref);
+    final orderTag = storedTag.isNotEmpty
+        ? storedTag
+        : AngelApiService.buildOrderTag(trade.tradingSymbol);
+    var modified = false;
+    try {
+      modified = await AngelApiService.modifyOrder(
+        config: config,
+        orderId: orderId,
+        variety: 'STOPLOSS',
+        tradingSymbol: trade.tradingSymbol,
+        symbolToken: trade.symbolToken,
+        action: trade.action == 'BUY' ? 'SELL' : 'BUY',
+        quantity: trade.quantity,
+        orderType: 'SL-M',
+        price: 0.0,
+        triggerPrice: ScripMasterService.roundToTick(newStop),
+        orderTag: orderTag,
+      );
+    } catch (_) {
+      modified = false;
+    }
+    if (modified) return;
+    // Modify failed: remove the stale stop entirely so it can never fire at the
+    // old (now invalid) trigger; the app OCO remains the exit authority.
+    try {
+      await AngelApiService.cancelOrder(
+        config: config,
+        orderId: orderId,
+        variety: 'STOPLOSS',
+      );
+    } catch (_) {}
+    for (var i = 0; i < activeTrades.length; i++) {
+      if (activeTrades[i].orderId == trade.orderId) {
+        activeTrades[i] = activeTrades[i].copyWith(stopLossOrderId: '');
+        break;
+      }
+    }
+    await _persistActiveTrades();
+    final now = DateTime.now();
+    final lastAlert = _protectiveStopAlertAt;
+    if (lastAlert == null || now.difference(lastAlert) >= _exitAlertThrottle) {
+      _protectiveStopAlertAt = now;
+      await AlertService.sendNotification(
+        title: '⚠️ PROTECTIVE STOP SYNC FAILED',
+        message: 'Could not move the broker SL-M for ${trade.tradingSymbol} to ₹${newStop.toStringAsFixed(2)}. The stale broker stop was cancelled; the app monitor is now the exit authority — verify the position on Angel One.',
+        force: true,
+      );
+    }
+  }
+
+  /// B3 helpers: reconcile an already-placed exit / read terminal status.
+  static bool _isFilledOrderStatus(String? status) {
+    final s = (status ?? '').trim().toUpperCase();
+    return s == 'COMPLETE' || s == 'COMPLETED' || s == 'FULLY EXECUTED';
+  }
+
+  static bool _isRejectedOrderStatus(String? status) {
+    final s = (status ?? '').trim().toUpperCase();
+    return s == 'REJECTED' ||
+        s == 'CANCELLED' ||
+        s == 'CANCELED' ||
+        s.startsWith('AB');
+  }
+
+  static Future<String?> _awaitOrderTerminalStatus(String uniqueOrderId) async {
+    final id = uniqueOrderId.trim();
+    if (id.isEmpty) return null;
+    try {
+      final details = await OrderReconciliationService.awaitTerminalStatus(
+        uniqueOrderId: id,
+        timeout: const Duration(seconds: 12),
+        fetchOrderDetails: (orderId) =>
+            AngelApiService.getOrderDetails(config: config, uniqueOrderId: orderId),
+      );
+      if (details == null) return null;
+      return '${details['status'] ?? details['orderstatus'] ?? ''}'
+          .trim()
+          .toUpperCase();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> _cancelProtectiveStop(ActiveTrade trade) async {
+    final ref = (trade.stopLossOrderId ?? '').trim();
+    if (ref.isEmpty) return true; // nothing resting
+    try {
+      return await AngelApiService.cancelOrder(
+        config: config,
+        orderId: _protectiveStopOrderIdPart(ref),
+        variety: 'STOPLOSS',
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Warn (throttled) when an exit is confirmed but the resting broker SL-M could
+  /// not be cancelled — a later trigger could otherwise open a naked short.
+  static Future<void> _alertProtectiveStopCancelUnconfirmed(ActiveTrade trade) async {
+    final now = DateTime.now();
+    final last = _exitFailureAlertAt['stop:${trade.orderId}'];
+    if (last != null && now.difference(last) < _exitAlertThrottle) return;
+    _exitFailureAlertAt['stop:${trade.orderId}'] = now;
+    await AlertService.sendNotification(
+      title: '⚠️ PROTECTIVE STOP STILL LIVE',
+      message: 'Exit was confirmed for ${trade.tradingSymbol} but the broker SL-M could not be cancelled. Verify the order book on Angel One to avoid a double execution.',
+      force: true,
+    );
+  }
+
+  /// Per-trade 12 s exit retry throttle so the 4 s monitor cannot hot-loop.
+  static bool _canAttemptExit(ActiveTrade trade) {
+    final at = _exitRetryAt[trade.orderId];
+    return at == null || DateTime.now().isAfter(at);
+  }
+
+  static void _markExitRetry(ActiveTrade trade) {
+    _exitRetryAt[trade.orderId] = DateTime.now().add(_exitRetryDelay);
+  }
+
+  static void _clearExitRetry(String orderId) {
+    _exitRetryAt.remove(orderId);
+    _exitFailureAlertAt.remove(orderId);
+    _exitFailureAlertAt.remove('stop:$orderId');
+  }
+
+  /// Throttled (1/min/trade) failure alert: position is still open and protected.
+  static Future<void> _alertExitFailed(ActiveTrade trade) async {
+    final now = DateTime.now();
+    final last = _exitFailureAlertAt[trade.orderId];
+    if (last != null && now.difference(last) < _exitAlertThrottle) return;
+    _exitFailureAlertAt[trade.orderId] = now;
+    await AlertService.sendNotification(
+      title: '⚠️ EXIT FAILED — position still protected by broker stop',
+      message: 'Could not confirm the market exit for ${trade.tradingSymbol}. The trade is still monitored, the broker protective stop is left in place, and the app will retry automatically.',
+      force: true,
+    );
+  }
+
+  /// Phase-2 hardened equity entry: NORMAL/LIMIT (never MARKET/MPP) plus
+  /// verify-before-trust reconciliation. B2: callers must NOT fall back to the
+  /// legacy ROBO path when this fails — a timed-out LIMIT order may already be
+  /// live at the broker, so a retry could open a double position.
+  static Future<AngelOrderResult> _placeLimitEquityEntry({
+    required String tradingSymbol,
+    required String symbolToken,
+    required int quantity,
+    required double price,
+    required String orderTag,
+  }) async {
+    try {
+      final limitPrice = AngelApiService.limitPriceWithOffset(
+        price: price,
+        isBuy: true,
+        offsetPct: config.enhancements.limitOffsetPct,
+      );
+      final result = await AngelApiService.placeEquityEntryOrder(
+        config: config,
+        tradingSymbol: tradingSymbol,
+        symbolToken: symbolToken,
+        action: 'BUY',
+        quantity: quantity,
+        limitPrice: limitPrice > 0 ? limitPrice : price,
+        orderTag: orderTag,
+      );
+      if (!result.success) return result;
+      final rejection = await _reconciliationFailure(result);
+      if (rejection != null) {
+        return AngelOrderResult(success: false, message: rejection);
+      }
+      return result;
+    } catch (e) {
+      return AngelOrderResult(success: false, message: 'Limit equity entry error: $e');
+    }
+  }
+
+  /// Phase-2 hardened option entry: NORMAL/LIMIT plus verify-before-trust
+  /// reconciliation. B2: no legacy fallback on failure (possible live timeout).
+  static Future<AngelOrderResult> _placeLimitOptionEntry({
+    required String tradingSymbol,
+    required String symbolToken,
+    required int quantity,
+    required double price,
+    required String orderTag,
+  }) async {
+    try {
+      final limitPrice = AngelApiService.limitPriceWithOffset(
+        price: price,
+        isBuy: true,
+        offsetPct: config.enhancements.limitOffsetPct,
+      );
+      final result = await AngelApiService.placeOptionEntryOrder(
+        config: config,
+        tradingSymbol: tradingSymbol,
+        symbolToken: symbolToken,
+        action: 'BUY',
+        quantity: quantity,
+        limitPrice: limitPrice > 0 ? limitPrice : price,
+        orderTag: orderTag,
+      );
+      if (!result.success) return result;
+      final rejection = await _reconciliationFailure(result);
+      if (rejection != null) {
+        return AngelOrderResult(success: false, message: rejection);
+      }
+      return result;
+    } catch (e) {
+      return AngelOrderResult(success: false, message: 'Limit option entry error: $e');
+    }
+  }
+
   /// Initialize config, alerts, and today's trading state from persistent storage
   static Future<void> initialize() async {
     try {
@@ -122,18 +609,29 @@ class TradeSlotManager {
         }
       }
 
+      // Restore bracketless (NORMAL/LIMIT) entry ids so app-side broker exits
+      // still fire for positions that survive an app restart.
+      final bracketlessJson = await StorageService.getJson(_prefsBracketlessKey);
+      if (bracketlessJson is List) {
+        _bracketlessEntryOrderIds
+          ..clear()
+          ..addAll(bracketlessJson.map((e) => e.toString()));
+      }
+
       if (savedDate != null && savedDate != today) {
         // New trading day: auto-reset today's counters and daily cap, but PRESERVE all-time ledger
         await StorageService.setString(_prefsSessionDateKey, today);
         activeTrades.clear();
         tradeHistory.clear();
         tradedSymbolsToday.clear();
+        _bracketlessEntryOrderIds.clear();
         dailyRealizedPnl = 0.0;
         dailyGrossPnl = 0.0;
         dailyTotalCharges = 0.0;
         dailyTradesCount = 0;
         await _persistActiveTrades();
         await _persistTradeHistory();
+        await _persistBracketlessEntryIds();
       } else {
         await StorageService.setString(_prefsSessionDateKey, today);
 
@@ -213,6 +711,15 @@ class TradeSlotManager {
     dailyTradesCount = 0;
     consecutiveLossesToday = 0;
     antiTiltCooldownUntil = null;
+    // Keep ids for live bracketless positions that survive the manual reset.
+    _bracketlessEntryOrderIds.retainWhere(
+      (id) => activeTrades.any((t) => t.orderId == id),
+    );
+    _selfSquareOffTriggered = false;
+    _selfSquareOffSessionDate = null;
+    _selfSquareOffNoticeAt = null;
+    _lastStaleFeedAlertAt = null;
+    _forwardTestGateCacheAt = null;
     AlertService.openingBellPlayedToday = false;
 
     // 5. Persist the reset state immediately
@@ -220,6 +727,7 @@ class TradeSlotManager {
     await _persistActiveTrades();
     await _persistTradeHistory();
     await _persistAllLedger();
+    await _persistBracketlessEntryIds();
 
     // 6. Notify all UI listeners
     _notify();
@@ -227,6 +735,10 @@ class TradeSlotManager {
 
   static Future<void> _persistAllLedger() async {
     await StorageService.setJson(_prefsAllLedgerKey, allTradeLedger.map((t) => t.toJson()).toList());
+  }
+
+  static Future<void> _persistBracketlessEntryIds() async {
+    await StorageService.setJson(_prefsBracketlessKey, _bracketlessEntryOrderIds.toList());
   }
 
   static Future<void> syncBackgroundService() async {
@@ -246,6 +758,7 @@ class TradeSlotManager {
 
   static Future<void> updateConfig(TradingConfig newConfig) async {
     config = newConfig;
+    _forwardTestGateCacheAt = null; // config flags changed -> re-evaluate gate
     await StorageService.setJson(_prefsConfigKey, config.toJson());
     await syncScreenAwake(
       config.keepScreenAwake && (config.isAutoTradeArmed || config.isAutoPaperTrading),
@@ -264,6 +777,9 @@ class TradeSlotManager {
   /// Concurrency Guard Check: Is a slot free to place an automated trade?
   static bool get canTakeNewTrade {
     if (!config.isAutoTradeArmed && !config.isAutoPaperTrading) return false;
+
+    // M2: an entry placement is already running (up to ~28 s with reconciliation).
+    if (_entryInFlight) return false;
 
     // Daily Profit Target Circuit Breaker
     if (isDailyProfitCapReached) {
@@ -313,6 +829,9 @@ class TradeSlotManager {
     required double targetPrice,
     required double trailingJump,
     bool forceManual = false,
+    /// Account capital budget for risk/eligibility math; falls back to the India
+    /// market default when callers do not pass the user-configured budget.
+    double? capitalBudget,
   }) async {
     // Guard 0: Instrument Gating (NSE Equity Stocks)
     if (!forceManual && !config.enableEquitiesRadar) {
@@ -331,6 +850,12 @@ class TradeSlotManager {
     }
 
     // Guard 2: Concurrency Slot Mutex check
+    if (_entryInFlight) {
+      return ExecutionResult(
+        success: false,
+        message: 'Slot Busy: an entry placement is already in flight.',
+      );
+    }
     final activeCount = activeTrades.where((t) => t.isActive).length;
     if (activeCount >= config.maxConcurrentTrades) {
       return ExecutionResult(
@@ -338,6 +863,12 @@ class TradeSlotManager {
         message: 'Slot Busy: Max concurrent trades (${config.maxConcurrentTrades}) reached. Waiting for active trade to exit.',
       );
     }
+
+    // Account context for the Phase-0/1 risk + eligibility math.
+    final effectiveCapitalBudget =
+        (capitalBudget != null && capitalBudget.isFinite && capitalBudget > 0)
+            ? capitalBudget
+            : MarketConfig.india.defaultBudget;
 
     // Guard 3: Daily loss circuit breaker
     if (dailyRealizedPnl <= -config.maxDailyLoss) {
@@ -369,6 +900,28 @@ class TradeSlotManager {
         success: false,
         message: 'Daily Trade Cap (${config.maxTradesPerDay}) reached for today.',
       );
+    }
+
+    // Guard 4b: Phase-0 forward risk guard (equity parity with the option path).
+    // Reject when this entry's estimated risk could breach the daily loss cap.
+    if (!forceManual && config.enhancements.enableForwardRiskGuard) {
+      final budgetRisk = effectiveCapitalBudget * (config.enhancements.riskPerTradePct / 100.0);
+      final maxRisk = config.maxDailyLoss;
+      var estimatedRisk = math.min(budgetRisk.isFinite && budgetRisk > 0 ? budgetRisk : maxRisk, maxRisk);
+      if (!estimatedRisk.isFinite || estimatedRisk <= 0) {
+        estimatedRisk = (entryPrice - stopLoss).abs() * quantity;
+      }
+      if (estimatedRisk > 0 && (dailyRealizedPnl - estimatedRisk) < -config.maxDailyLoss) {
+        return ExecutionResult(
+          success: false,
+          message: 'Pre-Trade Risk Guard: estimated risk ₹${estimatedRisk.toStringAsFixed(0)} would breach -₹${config.maxDailyLoss.toStringAsFixed(0)} daily loss limit (current P&L ₹${dailyRealizedPnl.toStringAsFixed(2)}).',
+        );
+      }
+    }
+
+    // Guard 4c: Phase-4 forward-test gate — blocks LIVE auto entries only.
+    if (!forceManual && _forwardTestGateBlocked()) {
+      return ExecutionResult(success: false, message: _forwardTestGateMessage);
     }
 
     // Guard 5: Time window check (09:30 - 15:00 IST)
@@ -416,6 +969,85 @@ class TradeSlotManager {
       );
     }
 
+    // Guard 8b: Phase-1 eligibility gate (6-gate selectivity engine).
+    // Runs only once the scanner has real regime data (ATR available); manually
+    // built / legacy Yahoo candidates (atr14d == 0) keep today's exact behavior:
+    // no fabricated gate inputs, no silent equity outage. Manual overrides bypass
+    // it by design, and a gate-engine crash must never brick the terminal (fail
+    // open — the hard risk caps above still apply).
+    // Unknown volume/RVOL values (neutral defaults == 1.0) are mapped to the
+    // configured thresholds so missing data can never fabricate a hard block.
+    final hasRegimeData = candidate.atr14d > 0;
+    if (!forceManual && config.enhancements.useSmartapiMarketData && hasRegimeData) {
+      try {
+        // The scanner's own gate verdict is authoritative and fresher than the
+        // neutral defaults: never re-trade a setup it already blocked.
+        if (candidate.blockedGateReasons.isNotEmpty) {
+          return ExecutionResult(
+            success: false,
+            message: 'Gates: ${candidate.blockedGateReasons.join(' | ')}',
+          );
+        }
+        // GateInput distances/costs are PER-SHARE units: `roundTripCost` is
+        // consumed against the per-share stop/target distances, so the total
+        // round-trip charges must be divided by the order quantity.
+        final roundTripCost = BrokerageCalculator.calculate(
+          buyPrice: entryPrice,
+          sellPrice: targetPrice,
+          quantity: quantity,
+        ).totalCharges /
+            math.max(1, quantity);
+        final gateResult = TradeEligibility.evaluate(
+          GateInput(
+            symbol: candidate.symbol,
+            isLong: true,
+            istNow: now,
+            price: entryPrice,
+            stopDistance: (entryPrice - stopLoss).abs(),
+            targetDistance: (targetPrice - entryPrice).abs(),
+            atr14d: candidate.atr14d,
+            gapPct: candidate.gapPct,
+            orAtrRatio: candidate.orAtrRatio,
+            // 1.0 == unknown (model default): substitute the configured floor so
+            // the volume gate cannot block on absent data.
+            breakoutVolumeRatio: candidate.breakoutVolumeRatio > 1.0
+                ? candidate.breakoutVolumeRatio
+                : config.enhancements.breakoutVolumeMult,
+            // 1.0 == unknown (model default): substitute the configured floor so
+            // the RVOL gate cannot block on absent data.
+            rvolProjected: candidate.rvolProjected > 1.0
+                ? candidate.rvolProjected
+                : config.enhancements.minProjectedRvol,
+            vwapSigma: candidate.vwapSigma,
+            cprWidthPct: candidate.cprWidthPct,
+            indiaVix: candidate.indiaVix,
+            turnoverLakhs: (candidate.volume * candidate.currentPrice) / 100000.0,
+            spreadPct: 0.0, // no per-tick spread available yet; 0 = unknown/pass
+            closeConfirmed: candidate.isTriggered,
+            indexAligned: candidate.indexAligned,
+            breadthPositive: candidate.breadthPositive,
+            capitalBudget: effectiveCapitalBudget,
+            roundTripCost: roundTripCost,
+            dailyRealizedPnl: dailyRealizedPnl,
+            maxDailyLoss: config.maxDailyLoss,
+          ),
+          config.enhancements,
+        );
+        if (!gateResult.passed) {
+          return ExecutionResult(
+            success: false,
+            message: 'Gates: ${gateResult.blockers.join(' | ')}',
+          );
+        }
+      } catch (e) {
+        debugPrint('[TradeSlotManager] Eligibility gate error: $e');
+      }
+    }
+
+    // M2: hold the entry mutex synchronously across the slow live placement path
+    // (reconciliation waits can take ~28 s) so two entries can never interleave.
+    _entryInFlight = true;
+    try {
     final isSim = forceManual ? (!config.isLiveTrading) : (!config.isLiveTrading || config.isAutoPaperTrading);
     final angelSymbol = ScripMasterService.formatAngelSymbol(candidate.symbol);
     final timestamp = DateFormat('yyyy-MM-dd HH:mm:ss').format(now);
@@ -513,19 +1145,78 @@ class TradeSlotManager {
         }
       }
 
-      final orderResult = await AngelApiService.placeRoboOrder(
-        config: config,
+      // Phase-2 pre-trade margin check (entries only; exits bypass every precheck)
+      final marginPrecheck = await _marginPrecheckFailure(
         tradingSymbol: angelSymbol,
+        exchange: 'NSE',
         symbolToken: symbolToken,
         quantity: quantity,
-        entryPrice: liveEntry,
-        stopLossPrice: liveSl,
-        targetPrice: liveTp,
-        trailingJump: trailingJump,
+        price: liveEntry,
       );
+      if (marginPrecheck != null) {
+        return ExecutionResult(success: false, message: marginPrecheck);
+      }
+
+      // Phase-2/B2: entry routing. Limit-only mode NEVER falls back to the legacy
+      // ROBO order on failure — a timed-out LIMIT order may already be live at the
+      // broker, so retrying would open a double position. ROBO brackets are only
+      // used when the operator explicitly disables useLimitOrdersOnly.
+      final useLimitEntry = config.enhancements.useLimitOrdersOnly;
+      final AngelOrderResult orderResult;
+      if (useLimitEntry) {
+        orderResult = await _placeLimitEquityEntry(
+          tradingSymbol: angelSymbol,
+          symbolToken: symbolToken,
+          quantity: quantity,
+          price: liveEntry,
+          orderTag: AngelApiService.buildOrderTag(candidate.symbol),
+        );
+        if (!orderResult.success) {
+          AlertService.sendNotification(
+            title: '❌ SMARTAPI ENTRY NOT CONFIRMED: $angelSymbol',
+            message: '${orderResult.message} (limit-only mode: no legacy retry was placed)',
+          );
+          return ExecutionResult(
+            success: false,
+            message: '${orderResult.message} (limit-only mode: no legacy retry was placed)',
+          );
+        }
+        // M1: never record an unfilled/OPEN LIMIT entry as a filled trade.
+        if (!await _entryFillConfirmed(orderResult)) {
+          try {
+            await AngelApiService.cancelOrder(
+              config: config,
+              orderId: (orderResult.orderId ?? '').trim(),
+              variety: 'NORMAL',
+            );
+          } catch (_) {}
+          return ExecutionResult(
+            success: false,
+            message: 'Entry not filled/confirmed — order cancelled',
+          );
+        }
+      } else {
+        orderResult = await AngelApiService.placeRoboOrder(
+          config: config,
+          tradingSymbol: angelSymbol,
+          symbolToken: symbolToken,
+          quantity: quantity,
+          entryPrice: liveEntry,
+          stopLossPrice: liveSl,
+          targetPrice: liveTp,
+          trailingJump: trailingJump,
+        );
+        if (!orderResult.success) {
+          AlertService.sendNotification(
+            title: '❌ SMARTAPI ORDER REJECTED: $angelSymbol',
+            message: orderResult.message,
+          );
+          return ExecutionResult(success: false, message: orderResult.message);
+        }
+      }
 
       if (orderResult.success) {
-        final trade = ActiveTrade(
+        var trade = ActiveTrade(
           orderId: orderResult.orderId ?? 'ORD_${DateTime.now().millisecondsSinceEpoch}',
           uniqueOrderId: orderResult.uniqueOrderId ?? '',
           ticker: candidate.symbol,
@@ -544,6 +1235,27 @@ class TradeSlotManager {
           segment: 'NSE',
         );
 
+        // Phase-2 broker-side safety net after a CONFIRMED fill (app OCO untouched).
+        // Only bracketless NORMAL/LIMIT entries need it — the legacy ROBO path
+        // already carries a broker-side stop leg, so an extra SL-M would double-sell.
+        if (useLimitEntry) {
+          final protectiveStopId = await _protectiveStopOrderId(
+            fillConfirmed: true, // M1 verified the fill above
+            tradingSymbol: angelSymbol,
+            symbolToken: symbolToken,
+            quantity: quantity,
+            triggerPrice: liveSl,
+            orderTag: AngelApiService.buildOrderTag('${candidate.cleanSymbol}SL'),
+          );
+          if (protectiveStopId != null) {
+            trade = trade.copyWith(stopLossOrderId: protectiveStopId);
+          }
+          // Remember bracketless (NORMAL) entries: only these need app-side broker
+          // exits at target/SL — ROBO bracket exits are handled by the broker.
+          _bracketlessEntryOrderIds.add(trade.orderId);
+          await _persistBracketlessEntryIds();
+        }
+
         activeTrades.add(trade);
         dailyTradesCount++;
         tradedSymbolsToday.add(candidate.symbol);
@@ -560,7 +1272,9 @@ class TradeSlotManager {
         }
 
         AlertService.sendNotification(
-          title: '⚡ LIVE ROBO ORDER PLACED: $angelSymbol',
+          title: useLimitEntry
+              ? '⚡ LIVE LIMIT ORDER PLACED: $angelSymbol'
+              : '⚡ LIVE ROBO ORDER PLACED: $angelSymbol',
           message: 'Order ID: ${trade.orderId}. Qty: $quantity @ ₹${liveEntry.toStringAsFixed(2)}',
         );
         AlertService.speak('Live order executed: $angelSymbol at ${liveEntry.toStringAsFixed(1)}.');
@@ -569,7 +1283,9 @@ class TradeSlotManager {
         _notify();
         return ExecutionResult(
           success: true,
-          message: 'Live ROBO Order placed on Angel One! ID: ${trade.orderId}',
+          message: useLimitEntry
+              ? 'Live LIMIT Order placed on Angel One! ID: ${trade.orderId}'
+              : 'Live ROBO Order placed on Angel One! ID: ${trade.orderId}',
           trade: trade,
         );
       } else {
@@ -582,6 +1298,9 @@ class TradeSlotManager {
           message: orderResult.message,
         );
       }
+    }
+    } finally {
+      _entryInFlight = false;
     }
   }
 
@@ -614,6 +1333,12 @@ class TradeSlotManager {
     }
 
     // Guard 2: Concurrency Slot Mutex check
+    if (_entryInFlight) {
+      return ExecutionResult(
+        success: false,
+        message: 'Slot Busy: an entry placement is already in flight.',
+      );
+    }
     final activeCount = activeTrades.where((t) => t.isActive).length;
     if (activeCount >= config.maxConcurrentTrades) {
       return ExecutionResult(
@@ -646,21 +1371,50 @@ class TradeSlotManager {
       );
     }
 
-    // Guard 4: Daily trade cap
+    // Guard 4: Daily trade cap & Pre-Trade Max Loss Guard
     if (!forceManual && dailyTradesCount >= config.maxTradesPerDay) {
       return ExecutionResult(
         success: false,
         message: 'Daily Trade Cap (${config.maxTradesPerDay}) reached for today.',
       );
     }
-
-    // Guard 5: Time window check (09:30 - 15:00 IST)
-    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-    final timeStr = DateFormat('HH:mm').format(now);
-    if (!forceManual && (timeStr.compareTo('09:30') < 0 || timeStr.compareTo('15:00') > 0)) {
+    if (!forceManual && (dailyRealizedPnl - contract.maxRisk) < -config.maxDailyLoss) {
       return ExecutionResult(
         success: false,
-        message: 'Time Filter: Option auto-execution permitted only 09:30 - 15:00 IST.',
+        message: 'Pre-Trade Risk Guard: Max risk (₹${contract.maxRisk.toStringAsFixed(0)}) would breach -₹${config.maxDailyLoss.toStringAsFixed(0)} daily loss limit.',
+      );
+    }
+
+    // Guard 4c: Phase-4 forward-test gate — blocks LIVE auto entries only.
+    if (!forceManual && _forwardTestGateBlocked()) {
+      return ExecutionResult(success: false, message: _forwardTestGateMessage);
+    }
+
+    // Guard 5: Time window check (09:32 - 15:00 IST with Opening Spike Buffer)
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final timeStr = DateFormat('HH:mm').format(now);
+    if (!forceManual && (timeStr.compareTo('09:32') < 0 || timeStr.compareTo('15:00') > 0)) {
+      return ExecutionResult(
+        success: false,
+        message: timeStr.compareTo('09:30') >= 0 && timeStr.compareTo('09:32') < 0
+            ? 'Opening Spike Buffer (09:30 - 09:32 IST): Waiting for opening stop-hunt wick to settle.'
+            : 'Time Filter: Option auto-execution permitted only 09:32 - 15:00 IST.',
+      );
+    }
+
+    // Guard 5a: Expiry-Day Afternoon Gamma & Theta Cut-Off (config-driven; default 13:30 IST)
+    final isExpiryToday = contract.expiryDate.year == now.year &&
+        contract.expiryDate.month == now.month &&
+        contract.expiryDate.day == now.day;
+    final expiryCutoff = config.enhancements.optionExpiryCutoffTime;
+    if (!forceManual &&
+        config.enhancements.enableOptionThetaClock &&
+        isExpiryToday &&
+        expiryCutoff.isNotEmpty &&
+        timeStr.compareTo(expiryCutoff) >= 0) {
+      return ExecutionResult(
+        success: false,
+        message: 'Expiry-Day Cut-Off ($expiryCutoff IST): Naked option buying blocked to avoid afternoon Gamma/Theta crush.',
       );
     }
 
@@ -669,6 +1423,24 @@ class TradeSlotManager {
       return ExecutionResult(
         success: false,
         message: 'Midday Lunch Dead-Zone Active (${config.lunchDeadZoneStart} - ${config.lunchDeadZoneEnd} IST). Auto-entries paused.',
+      );
+    }
+
+    // Guard 5c: Minimum Option Premium & Delta Sweet Spot (config-driven, always-on)
+    final minPremium = config.enhancements.optionMinPremium;
+    if (!forceManual && minPremium > 0 && contract.estimatedPremium < minPremium) {
+      return ExecutionResult(
+        success: false,
+        message: 'Liquidity Guard: Option premium ₹${contract.estimatedPremium.toStringAsFixed(1)} is below ₹${minPremium.toStringAsFixed(0)} minimum.',
+      );
+    }
+    final absDelta = contract.greeks.delta.abs();
+    final deltaMin = config.enhancements.optionDeltaMin;
+    final deltaMax = config.enhancements.optionDeltaMax;
+    if (!forceManual && absDelta.isFinite && (absDelta < deltaMin || absDelta > deltaMax)) {
+      return ExecutionResult(
+        success: false,
+        message: 'Delta Guard: Option Delta (${absDelta.toStringAsFixed(2)}) outside ${deltaMin.toStringAsFixed(2)} - ${deltaMax.toStringAsFixed(2)} sweet spot.',
       );
     }
 
@@ -681,6 +1453,9 @@ class TradeSlotManager {
     }
 
     final timestamp = DateFormat('yyyy-MM-dd HH:mm:ss').format(now);
+    // M2: hold the entry mutex synchronously across the slow live placement path.
+    _entryInFlight = true;
+    try {
     final isSim = forceManual ? (!config.isLiveTrading) : (!config.isLiveTrading || config.isAutoPaperTrading);
 
     if (isSim) {
@@ -770,17 +1545,159 @@ class TradeSlotManager {
         );
       }
 
-      final orderResult = await AngelApiService.placeOptionOrder(
-        config: config,
+      // 4b. Phase-2 basket-margin precheck (config-gated; entries only — exits bypass)
+      final marginPrecheck = await _marginPrecheckFailure(
         tradingSymbol: contract.tradingSymbol,
+        exchange: 'NFO',
         symbolToken: resolution.token,
         quantity: qty,
         price: liveEntry,
-        orderType: 'LIMIT',
       );
+      if (marginPrecheck != null) {
+        return ExecutionResult(success: false, message: marginPrecheck);
+      }
+
+      // 5. Entry routing: freeze-slice (qty above exchange freeze) -> limit-only
+      //    NORMAL entry with NO legacy fallback (B2: a timed-out LIMIT may already
+      //    be live) -> legacy option order ONLY when useLimitOrdersOnly is off.
+      final configFreezeQty = isBankNifty
+          ? config.enhancements.bankNiftyFreezeQty
+          : config.enhancements.niftyFreezeQty;
+      final freezeQty = configFreezeQty > 0
+          ? configFreezeQty
+          : OptionChainService.freezeQtyFor(
+              isBankNifty ? OptionIndex.bankNifty : OptionIndex.nifty50,
+            );
+      final slicingLotSize = (resolution.lotSize != null && resolution.lotSize! > 0)
+          ? resolution.lotSize!
+          : contract.lotSize;
+      final orderTag = AngelApiService.buildOrderTag(contract.tradingSymbol);
+      final offsetLimit = AngelApiService.limitPriceWithOffset(
+        price: liveEntry,
+        isBuy: true,
+        offsetPct: config.enhancements.limitOffsetPct,
+      );
+      final effectiveLimitPrice = offsetLimit > 0 ? offsetLimit : liveEntry;
+      final useLimitEntry = config.enhancements.useLimitOrdersOnly;
+      AngelOrderResult orderResult;
+      var slicedEntry = false;
+      if (config.enhancements.enableFreezeSlicing && freezeQty > 0 && qty > freezeQty) {
+        slicedEntry = true;
+        // SmartAPI rejects a single order above the quantity freeze: split into lots.
+        String? firstOrderId;
+        String? firstUniqueOrderId;
+        orderResult = await OrderReconciliationService.placeWithSlice(
+          quantity: qty,
+          lotSize: slicingLotSize,
+          freezeQty: freezeQty,
+          placeOne: (sliceQty) async {
+            final AngelOrderResult sliceResult;
+            if (useLimitEntry) {
+              sliceResult = await AngelApiService.placeOptionEntryOrder(
+                config: config,
+                tradingSymbol: contract.tradingSymbol,
+                symbolToken: resolution.token,
+                action: 'BUY',
+                quantity: sliceQty,
+                limitPrice: effectiveLimitPrice,
+                orderTag: orderTag,
+              );
+            } else {
+              sliceResult = await AngelApiService.placeOptionOrder(
+                config: config,
+                tradingSymbol: contract.tradingSymbol,
+                symbolToken: resolution.token,
+                quantity: sliceQty,
+                price: liveEntry,
+                orderType: 'LIMIT',
+              );
+            }
+            if (sliceResult.success) {
+              firstOrderId ??= sliceResult.orderId;
+              firstUniqueOrderId ??= sliceResult.uniqueOrderId;
+            }
+            return sliceResult;
+          },
+        );
+        if (orderResult.success) {
+          // placeWithSlice aggregates only the message: restore the first child id.
+          orderResult = AngelOrderResult(
+            success: true,
+            message: orderResult.message,
+            orderId: firstOrderId,
+            uniqueOrderId: firstUniqueOrderId,
+          );
+          final rejection = await _reconciliationFailure(orderResult);
+          if (rejection != null) {
+            return ExecutionResult(success: false, message: rejection);
+          }
+        } else {
+          // Never fall back to one big order after a partial slice: that double-fills.
+          AlertService.sendNotification(
+            title: '❌ SMARTAPI OPTION SLICE FAILED: ${contract.tradingSymbol}',
+            message: orderResult.message,
+          );
+          return ExecutionResult(success: false, message: orderResult.message);
+        }
+      } else if (useLimitEntry) {
+        orderResult = await _placeLimitOptionEntry(
+          tradingSymbol: contract.tradingSymbol,
+          symbolToken: resolution.token,
+          quantity: qty,
+          price: liveEntry,
+          orderTag: orderTag,
+        );
+        if (!orderResult.success) {
+          AlertService.sendNotification(
+            title: '❌ SMARTAPI OPTION NOT CONFIRMED: ${contract.tradingSymbol}',
+            message: '${orderResult.message} (limit-only mode: no legacy retry was placed)',
+          );
+          return ExecutionResult(
+            success: false,
+            message: '${orderResult.message} (limit-only mode: no legacy retry was placed)',
+          );
+        }
+        // M1: never record an unfilled/OPEN LIMIT entry as a filled trade.
+        if (!await _entryFillConfirmed(orderResult)) {
+          try {
+            await AngelApiService.cancelOrder(
+              config: config,
+              orderId: (orderResult.orderId ?? '').trim(),
+              variety: 'NORMAL',
+            );
+          } catch (_) {}
+          return ExecutionResult(
+            success: false,
+            message: 'Entry not filled/confirmed — order cancelled',
+          );
+        }
+      } else {
+        orderResult = await AngelApiService.placeOptionOrder(
+          config: config,
+          tradingSymbol: contract.tradingSymbol,
+          symbolToken: resolution.token,
+          quantity: qty,
+          price: liveEntry,
+          orderType: 'LIMIT',
+        );
+        // M1 (parity for the legacy LIMIT path): only record a CONFIRMED fill.
+        if (orderResult.success && !await _entryFillConfirmed(orderResult)) {
+          try {
+            await AngelApiService.cancelOrder(
+              config: config,
+              orderId: (orderResult.orderId ?? '').trim(),
+              variety: 'NORMAL',
+            );
+          } catch (_) {}
+          return ExecutionResult(
+            success: false,
+            message: 'Entry not filled/confirmed — order cancelled',
+          );
+        }
+      }
 
       if (orderResult.success) {
-        final trade = ActiveTrade(
+        var trade = ActiveTrade(
           orderId: orderResult.orderId ?? 'OPT_${DateTime.now().millisecondsSinceEpoch}',
           uniqueOrderId: orderResult.uniqueOrderId ?? '',
           ticker: contract.tradingSymbol,
@@ -799,6 +1716,23 @@ class TradeSlotManager {
           segment: 'NFO',
           entrySpot: spotAtEntry,
         );
+
+        // Phase-2 broker-side safety net after a CONFIRMED fill (app OCO untouched).
+        // Multi-slice entries skip it: the aggregate placement result only carries
+        // the first child id, so a full-quantity SL-M cannot be proven covered.
+        if (!slicedEntry) {
+          final protectiveStopId = await _protectiveStopOrderId(
+            fillConfirmed: true, // M1 verified the fill on both live entry paths
+            tradingSymbol: contract.tradingSymbol,
+            symbolToken: resolution.token,
+            quantity: qty,
+            triggerPrice: liveSl,
+            orderTag: AngelApiService.buildOrderTag('${contract.tradingSymbol}S'),
+          );
+          if (protectiveStopId != null) {
+            trade = trade.copyWith(stopLossOrderId: protectiveStopId);
+          }
+        }
 
         activeTrades.add(trade);
         dailyTradesCount++;
@@ -838,76 +1772,146 @@ class TradeSlotManager {
         );
       }
     }
+    } finally {
+      _entryInFlight = false;
+    }
   }
 
-  /// Close live exchange position cleanly (cancelling unfilled order OR placing Market SELL)
-  static Future<void> _executeLiveBrokerExit(ActiveTrade trade) async {
-    if (trade.isSimulation) return;
+  /// Close a live exchange position and return TRUE only when the broker has
+  /// CONFIRMED the position is flat.
+  ///
+  /// B3 ordering: (1) reconcile an exit order placed on an earlier tick, else
+  /// verify the protective stop did not already execute; (2) place the market
+  /// exit and require a terminal COMPLETE; (3) only then cancel the resting
+  /// protective SL-M. If the exit is unconfirmed the broker stop is left in
+  /// place, the trade stays monitored, a throttled alert is sent and false is
+  /// returned — callers must NOT book P&L or remove the trade.
+  ///
+  /// Exits deliberately bypass every entry gate (eligibility/forward-test/margin/
+  /// limit-entry logic); this path only talks to the broker.
+  static Future<bool> _executeLiveBrokerExit(ActiveTrade trade) async {
+    if (trade.isSimulation) return true;
     try {
-      if (trade.isOptionTrade) {
-        // Check if parent entry order is still open (unfilled limit); if so cancel, else Market SELL
-        bool cancelledUnfilled = false;
-        if (trade.uniqueOrderId.isNotEmpty) {
-          final details = await AngelApiService.getOrderDetails(
-            config: config,
-            uniqueOrderId: trade.uniqueOrderId,
-          );
-          final status = details?['orderstatus']?.toString().toLowerCase() ?? '';
-          if (status == 'open' || status == 'trigger pending' || status == 'validation pending') {
-            cancelledUnfilled = await AngelApiService.cancelOrder(
-              config: config,
-              orderId: trade.orderId,
-              variety: 'NORMAL',
-            );
-          }
+      // 1. An exit order from a previous tick may still be working.
+      final pendingUniqueId = _pendingExitUniqueOrderIds[trade.orderId];
+      if (pendingUniqueId != null) {
+        final status =
+            pendingUniqueId.isEmpty ? null : await _awaitOrderTerminalStatus(pendingUniqueId);
+        if (_isFilledOrderStatus(status)) {
+          _pendingExitUniqueOrderIds.remove(trade.orderId);
+          _clearExitRetry(trade.orderId);
+          final stopCancelled = await _cancelProtectiveStop(trade);
+          if (!stopCancelled) await _alertProtectiveStopCancelUnconfirmed(trade);
+          return true;
         }
-        if (!cancelledUnfilled) {
-          await AngelApiService.placeMarketExitOrder(
-            config: config,
-            exchange: 'NFO',
-            tradingSymbol: trade.tradingSymbol,
-            symbolToken: trade.symbolToken,
-            quantity: trade.quantity,
-            productType: 'INTRADAY',
-            variety: 'NORMAL',
-          );
+        if (_isRejectedOrderStatus(status)) {
+          // Terminal failure of the previous exit order: drop it and let the next
+          // throttled tick place a fresh exit attempt.
+          _pendingExitUniqueOrderIds.remove(trade.orderId);
+          await _alertExitFailed(trade);
+          return false;
         }
-      } else {
-        // Equity ROBO bracket: cancel parent if still open; if already filled, close position with MARKET SELL
-        bool cancelledUnfilled = false;
-        if (trade.uniqueOrderId.isNotEmpty) {
-          final details = await AngelApiService.getOrderDetails(
-            config: config,
-            uniqueOrderId: trade.uniqueOrderId,
-          );
-          final status = details?['orderstatus']?.toString().toLowerCase() ?? '';
-          if (status == 'open' || status == 'validation pending') {
-            cancelledUnfilled = await AngelApiService.cancelOrder(
-              config: config,
-              orderId: trade.orderId,
-              variety: 'ROBO',
-            );
-          }
-        }
-        if (!cancelledUnfilled) {
-          await AngelApiService.placeMarketExitOrder(
-            config: config,
-            exchange: 'NSE',
-            tradingSymbol: trade.tradingSymbol,
-            symbolToken: trade.symbolToken,
-            quantity: trade.quantity,
-            productType: 'INTRADAY',
-            variety: 'NORMAL',
-          );
-        }
+        // Still working / unverifiable: never place a duplicate SELL.
+        await _alertExitFailed(trade);
+        return false;
       }
-    } catch (_) {}
+
+      // 2. A broker protective stop that already executed means we are flat.
+      final protectiveStopRef = (trade.stopLossOrderId ?? '').trim();
+      if (protectiveStopRef.isNotEmpty &&
+          await _protectiveStopExecuted(_protectiveStopUniqueIdPart(protectiveStopRef))) {
+        _clearExitRetry(trade.orderId);
+        return true;
+      }
+
+      // 3. If the parent entry is still open (unfilled LIMIT), just cancel it.
+      final entryVariety = trade.isOptionTrade
+          ? 'NORMAL'
+          : (_bracketlessEntryOrderIds.contains(trade.orderId) ? 'NORMAL' : 'ROBO');
+      if (trade.uniqueOrderId.isNotEmpty) {
+        try {
+          final details = await AngelApiService.getOrderDetails(
+            config: config,
+            uniqueOrderId: trade.uniqueOrderId,
+          );
+          final parentStatus = '${details?['status'] ?? details?['orderstatus'] ?? ''}'
+              .trim()
+              .toUpperCase();
+          if (parentStatus == 'OPEN' ||
+              parentStatus == 'TRIGGER PENDING' ||
+              parentStatus == 'VALIDATION PENDING') {
+            final cancelled = await AngelApiService.cancelOrder(
+              config: config,
+              orderId: trade.orderId,
+              variety: entryVariety,
+            );
+            if (cancelled) {
+              _clearExitRetry(trade.orderId);
+              return true; // nothing was filled -> nothing to exit
+            }
+            await _alertExitFailed(trade);
+            return false;
+          }
+          if (_isRejectedOrderStatus(parentStatus)) {
+            // The entry never reached the book; there is no position to exit and
+            // placing a market SELL here would open a naked short.
+            _clearExitRetry(trade.orderId);
+            return true;
+          }
+        } catch (_) {}
+      }
+
+      // 4. Place the market exit BEFORE touching the protective stop.
+      final exitResult = await AngelApiService.placeMarketExitOrder(
+        config: config,
+        exchange: trade.isOptionTrade ? 'NFO' : 'NSE',
+        tradingSymbol: trade.tradingSymbol,
+        symbolToken: trade.symbolToken,
+        quantity: trade.quantity,
+        productType: 'INTRADAY',
+        variety: 'NORMAL',
+      );
+      if (!exitResult.success) {
+        await _alertExitFailed(trade);
+        return false;
+      }
+      final exitUniqueId = (exitResult.uniqueOrderId ?? '').trim();
+      // Register the pending exit so a later tick can never double-SELL.
+      _pendingExitUniqueOrderIds[trade.orderId] = exitUniqueId;
+      final exitStatus =
+          exitUniqueId.isEmpty ? null : await _awaitOrderTerminalStatus(exitUniqueId);
+      if (!_isFilledOrderStatus(exitStatus)) {
+        if (_isRejectedOrderStatus(exitStatus)) {
+          _pendingExitUniqueOrderIds.remove(trade.orderId);
+        }
+        await _alertExitFailed(trade);
+        return false;
+      }
+
+      // 5. Exit confirmed flat -> only now cancel the resting protective stop.
+      _pendingExitUniqueOrderIds.remove(trade.orderId);
+      _clearExitRetry(trade.orderId);
+      final stopCancelled = await _cancelProtectiveStop(trade);
+      if (!stopCancelled) await _alertProtectiveStopCancelUnconfirmed(trade);
+      return true;
+    } catch (_) {
+      await _alertExitFailed(trade);
+      return false;
+    }
   }
 
-  /// Emergency 1-tap manual square-off or cancel
+  /// Emergency 1-tap manual square-off or cancel.
+  ///
+  /// Returns false and leaves the trade active/monitored when a LIVE broker exit
+  /// could not be confirmed (B3); the caller must not book/remove it then.
   static Future<bool> emergencySquareOff(ActiveTrade trade) async {
     if (!trade.isSimulation) {
-      await _executeLiveBrokerExit(trade);
+      if (!_canAttemptExit(trade)) return false; // 12 s per-trade retry throttle
+      final exited = await _executeLiveBrokerExit(trade);
+      if (!exited) {
+        _markExitRetry(trade);
+        return false;
+      }
     }
 
     final exitPrice = trade.currentPrice > 0 ? trade.currentPrice : trade.entryPrice;
@@ -933,6 +1937,8 @@ class TradeSlotManager {
     activeTrades.removeWhere((t) => t.orderId == trade.orderId);
     tradeHistory.insert(0, closedTrade);
     allTradeLedger.insert(0, closedTrade);
+    _clearExitRetry(trade.orderId);
+    _pendingExitUniqueOrderIds.remove(trade.orderId);
 
     await _persistActiveTrades();
     await _persistTradeHistory();
@@ -950,17 +1956,37 @@ class TradeSlotManager {
 
   /// Emergency 1-Tap panic button: square off all open positions immediately
   static Future<void> emergencySquareOffAll() async {
-    final toClose = List<ActiveTrade>.from(activeTrades.where((t) => t.isActive));
-    if (toClose.isEmpty) return;
-    for (final t in toClose) {
-      await emergencySquareOff(t);
+    if (_squareOffInFlight) return;
+    _squareOffInFlight = true;
+    try {
+      final toClose = List<ActiveTrade>.from(activeTrades.where((t) => t.isActive));
+      if (toClose.isEmpty) return;
+      var closed = 0;
+      var failed = 0;
+      for (final t in toClose) {
+        if (await emergencySquareOff(t)) {
+          closed++;
+        } else {
+          failed++;
+        }
+      }
+      if (failed > 0) {
+        AlertService.sendNotification(
+          title: '⚠️ PANIC SQUARE-OFF INCOMPLETE',
+          message: '$closed closed, $failed could not be confirmed and remain monitored with their broker protective stops in force. Retrying automatically.',
+          force: true,
+        );
+      } else {
+        AlertService.sendNotification(
+          title: '🛑 EMERGENCY PANIC SQUARE-OFF',
+          message: 'All ${toClose.length} active positions were immediately closed.',
+          force: true,
+        );
+        AlertService.speak('Emergency square off complete. All positions closed.');
+      }
+    } finally {
+      _squareOffInFlight = false;
     }
-    AlertService.sendNotification(
-      title: '🛑 EMERGENCY PANIC SQUARE-OFF',
-      message: 'All ${toClose.length} active positions were immediately closed.',
-      force: true,
-    );
-    AlertService.speak('Emergency square off complete. All positions closed.');
   }
 
   /// 1-Tap move Stop Loss to Entry Price (Risk-Free Breakeven)
@@ -971,6 +1997,11 @@ class TradeSlotManager {
           stopLossPrice: ScripMasterService.roundToTick(trade.entryPrice),
         );
         activeTrades[i] = updated;
+        // B1: move the resting broker SL-M too, never just the app-side SL.
+        /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!updated.isSimulation) {
+          await _syncProtectiveStop(updated, updated.stopLossPrice);
+        }
         await _persistActiveTrades();
         AlertService.sendNotification(
           title: '🛡️ SL MOVED TO BREAKEVEN: ${trade.tradingSymbol}',
@@ -994,6 +2025,23 @@ class TradeSlotManager {
       if (t.ticker == ticker && t.isActive) {
         activeTrades[i] = t.copyWith(currentPrice: currentPrice);
         modified = true;
+
+        // Phase-4 MFE / MAE tracking in R multiples (analytics only; never exits)
+        if (config.enhancements.enableMfeMaeTracking) {
+          final rawRisk = (t.entryPrice - t.stopLossPrice).abs();
+          final riskPerShare = rawRisk.isFinite && rawRisk >= 0.05 ? rawRisk : 0.05;
+          final direction = t.action == 'BUY' ? 1.0 : -1.0;
+          final progressR = (currentPrice - t.entryPrice) * direction / riskPerShare;
+          if (progressR.isFinite) {
+            // m3: maeR is stored as a POSITIVE magnitude (analytics aggregates
+            // maeR > 0); abs() also normalises any legacy negative values.
+            final adverseR = math.min(progressR, 0.0).abs();
+            activeTrades[i] = activeTrades[i].copyWith(
+              mfeR: math.max(activeTrades[i].mfeR, progressR),
+              maeR: math.max(activeTrades[i].maeR.abs(), adverseR),
+            );
+          }
+        }
 
         final isLong = t.action == 'BUY';
         final oneRDistance = (t.targetPrice - t.entryPrice).abs() / (t.partialScaledOut ? 3.0 : 2.0);
@@ -1036,6 +2084,11 @@ class TradeSlotManager {
               partialRealizedPnl: (activeTrades[i].partialRealizedPnl) + partialPnl,
               stopLossPrice: breakevenStop,
             );
+            // B1 (no-op for simulation): keep a live broker stop in sync if present.
+            /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+              await _syncProtectiveStop(activeTrades[i], breakevenStop);
+            }
 
             AlertService.sendNotification(
               title: '💰 STAGE 1 LOCKED (+1.2R): ${t.tradingSymbol}',
@@ -1076,6 +2129,11 @@ class TradeSlotManager {
               partialRealizedPnl: (activeTrades[i].partialRealizedPnl) + partialPnl,
               stopLossPrice: runnerStop,
             );
+            // B1 (no-op for simulation): keep a live broker stop in sync if present.
+            /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+              await _syncProtectiveStop(activeTrades[i], runnerStop);
+            }
 
             AlertService.sendNotification(
               title: '🚀 STAGE 2 LOCKED (+2.0R): ${t.tradingSymbol}',
@@ -1115,6 +2173,11 @@ class TradeSlotManager {
               stopLossPrice: breakevenStop,
               targetPrice: runnerTarget,
             );
+            // B1 (no-op for simulation): keep a live broker stop in sync if present.
+            /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+              await _syncProtectiveStop(activeTrades[i], breakevenStop);
+            }
 
             AlertService.sendNotification(
               title: '💰 50% PROFIT BANKED: ${t.tradingSymbol}',
@@ -1134,12 +2197,20 @@ class TradeSlotManager {
               : activeTrades[i].stopLossPrice <= t.entryPrice;
 
           if (hasReached1R && !isAlreadyAtOrAboveBreakeven) {
+            final double beOffset = t.isOptionTrade ? 1.00 : 0.10; // Fee-adjusted BE for NFO Options
             final breakevenPrice = ScripMasterService.roundToTick(
-              isLong ? (t.entryPrice + 0.10) : (t.entryPrice - 0.10),
+              isLong ? (t.entryPrice + beOffset) : (t.entryPrice - beOffset),
             );
             activeTrades[i] = activeTrades[i].copyWith(
               stopLossPrice: breakevenPrice,
             );
+            // B1: mirror the move on the resting broker protective stop.
+            if (!activeTrades[i].isSimulation) {
+              /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+                await _syncProtectiveStop(activeTrades[i], breakevenPrice);
+              }
+            }
             AlertService.sendNotification(
               title: '🛡️ AUTO-BREAKEVEN LOCKED: ${t.tradingSymbol}',
               message: 'Trade surged past +1R! SL moved to entry ₹${breakevenPrice.toStringAsFixed(2)}.',
@@ -1166,6 +2237,13 @@ class TradeSlotManager {
             activeTrades[i] = activeTrades[i].copyWith(
               stopLossPrice: targetProfitLock,
             );
+            // B1: mirror the move on the resting broker protective stop.
+            if (!activeTrades[i].isSimulation) {
+              /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+                await _syncProtectiveStop(activeTrades[i], targetProfitLock);
+              }
+            }
             AlertService.sendNotification(
               title: '🔒 PROFIT LOCKED (+0.5R): ${t.tradingSymbol}',
               message: 'Trade hit +1.5R! Trailing SL locked at ₹${targetProfitLock.toStringAsFixed(2)}.',
@@ -1176,11 +2254,80 @@ class TradeSlotManager {
           }
         }
 
+        // 3b. Dynamic Technical Trailing (5m EMA-9 / Momentum Step Trail)
+        if (config.enableTechnicalTrailing) {
+          final hasPassed1R = isLong
+              ? (currentPrice - (t.entryPrice + oneRDistance)) >= 0
+              : ((t.entryPrice - oneRDistance) - currentPrice) >= 0;
+          if (hasPassed1R) {
+            final techTrailPrice = ScripMasterService.roundToTick(
+              isLong ? (currentPrice - 0.75 * oneRDistance) : (currentPrice + 0.75 * oneRDistance),
+            );
+            final shouldMoveTech = isLong
+                ? (techTrailPrice > activeTrades[i].stopLossPrice && techTrailPrice < currentPrice)
+                : (techTrailPrice < activeTrades[i].stopLossPrice && techTrailPrice > currentPrice);
+            if (shouldMoveTech) {
+              activeTrades[i] = activeTrades[i].copyWith(stopLossPrice: techTrailPrice);
+              // B1: mirror the move on the resting broker protective stop.
+              /// B1: keep a live broker stop in sync (simulation stays synchronous).
+ if (!activeTrades[i].isSimulation) {
+                await _syncProtectiveStop(activeTrades[i], techTrailPrice);
+              }
+            }
+          }
+        }
+
+        // 3c. Stale Trade / Theta-Bleed Timeout (45 Minutes for NFO Options)
+        if (t.isOptionTrade && activeTrades[i].stopLossPrice < t.entryPrice) {
+          final entryDt = DateTime.tryParse(t.timestamp.replaceAll(' ', 'T'));
+          if (entryDt != null) {
+            final istUtc = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+            // Construct naive wall-clock DateTime so difference() matches entryDt's wall-clock format
+            final istWall = DateTime(
+              istUtc.year,
+              istUtc.month,
+              istUtc.day,
+              istUtc.hour,
+              istUtc.minute,
+              istUtc.second,
+            );
+            final elapsedMins = istWall.difference(entryDt).inMinutes;
+            if (elapsedMins >= 45) {
+              final thetaClosed = await emergencySquareOff(activeTrades[i]);
+              if (!thetaClosed) {
+                // B3: exit unconfirmed -> keep the trade monitored and retry later.
+                break;
+              }
+              AlertService.sendNotification(
+                title: '⏳ THETA-BLEED TIMEOUT: ${t.tradingSymbol}',
+                message: 'Option trade stayed sideways for 45m without +1R. Closed to protect premium.',
+                force: true,
+              );
+              break;
+            }
+          }
+        }
+
         // 4. Target Hit Check
-        if (currentPrice >= activeTrades[i].targetPrice) {
+        final isTargetHit = isLong
+            ? currentPrice >= activeTrades[i].targetPrice
+            : currentPrice <= activeTrades[i].targetPrice;
+        if (isTargetHit) {
           final targetHitTrade = activeTrades[i];
-          if (!targetHitTrade.isSimulation && targetHitTrade.isOptionTrade) {
-            _executeLiveBrokerExit(targetHitTrade);
+          // B3: bracketless NORMAL/LIMIT and option live entries need a CONFIRMED
+          // broker exit before we book P&L or drop the trade — otherwise an open
+          // position would be orphaned with no monitor and no protective stop.
+          final requiresConfirmedBrokerExit = !targetHitTrade.isSimulation &&
+              (targetHitTrade.isOptionTrade ||
+                  _bracketlessEntryOrderIds.contains(targetHitTrade.orderId));
+          if (requiresConfirmedBrokerExit) {
+            if (!_canAttemptExit(targetHitTrade)) break; // 12 s retry throttle
+            final exitConfirmed = await _executeLiveBrokerExit(targetHitTrade);
+            if (!exitConfirmed) {
+              _markExitRetry(targetHitTrade);
+              break; // keep trade active + monitored; retry on a later tick
+            }
+            _clearExitRetry(targetHitTrade.orderId);
           }
 
           final breakdown = BrokerageCalculator.calculateForSegment(
@@ -1234,10 +2381,44 @@ class TradeSlotManager {
         }
 
         // 5. Stop-Loss Hit Check
-        if (currentPrice <= activeTrades[i].stopLossPrice) {
+        final isSlHit = isLong
+            ? currentPrice <= activeTrades[i].stopLossPrice
+            : currentPrice >= activeTrades[i].stopLossPrice;
+        if (isSlHit) {
           final slHitTrade = activeTrades[i];
-          if (!slHitTrade.isSimulation && slHitTrade.isOptionTrade) {
-            _executeLiveBrokerExit(slHitTrade);
+          // B3: for live app-managed exits the broker must confirm the position is
+          // flat before we book P&L. A resting broker SL-M is given a grace window
+          // to fill first; only if it has not executed do we take over with a
+          // confirmed market exit. The trade stays monitored on any ambiguity.
+          final requiresAppBrokerExit = !slHitTrade.isSimulation &&
+              (slHitTrade.isOptionTrade ||
+                  _bracketlessEntryOrderIds.contains(slHitTrade.orderId));
+          if (requiresAppBrokerExit) {
+            final protectiveStopRef = (slHitTrade.stopLossOrderId ?? '').trim();
+            var flatConfirmed = false;
+            if (protectiveStopRef.isNotEmpty) {
+              flatConfirmed = await _protectiveStopExecuted(
+                _protectiveStopUniqueIdPart(protectiveStopRef),
+              );
+              if (!flatConfirmed) {
+                final graceScheduled = _exitRetryAt.containsKey(slHitTrade.orderId);
+                if (!graceScheduled) {
+                  // First SL detection: give the exchange SL-M 12 s to fire.
+                  _markExitRetry(slHitTrade);
+                  break;
+                }
+                if (!_canAttemptExit(slHitTrade)) break; // still inside grace window
+              }
+            }
+            if (!flatConfirmed) {
+              if (!_canAttemptExit(slHitTrade)) break;
+              flatConfirmed = await _executeLiveBrokerExit(slHitTrade);
+              if (!flatConfirmed) {
+                _markExitRetry(slHitTrade);
+                break; // keep monitored; broker stop remains in force
+              }
+            }
+            _clearExitRetry(slHitTrade.orderId);
           }
 
           final breakdown = BrokerageCalculator.calculateForSegment(
@@ -1260,7 +2441,13 @@ class TradeSlotManager {
                 message: '$consecutiveLossesToday consecutive losses. Autopilot paused for ${config.antiTiltCooldownMinutes} minutes to avoid revenge trading.',
                 force: true,
               );
-              AlertService.speakPersonality('risk_alarm');
+            } else if (dailyRealizedPnl <= -config.maxDailyLoss) {
+              AlertService.playRiskAlarm();
+              AlertService.sendNotification(
+                title: '🚨 MAX DAILY LOSS LIMIT HIT',
+                message: 'Daily net P&L (₹${dailyRealizedPnl.toStringAsFixed(2)}) reached -₹${config.maxDailyLoss.toStringAsFixed(0)} cap. Terminal locked.',
+                force: true,
+              );
             }
           } else {
             consecutiveLossesToday = 0;
@@ -1334,6 +2521,11 @@ class TradeSlotManager {
       final istNow = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final istTimeStr = DateFormat('HH:mm').format(istNow);
       if (istTimeStr.compareTo(config.squareOffCutoff) >= 0) return;
+      // Phase-1 clock rule: no new BACKGROUND entries after lastEntryTime (default 14:00).
+      if (config.enhancements.enableTimeWindows &&
+          istTimeStr.compareTo(config.enhancements.lastEntryTime) >= 0) {
+        return;
+      }
 
       // 1. Evaluate Options Signal if enabled
       if (canTakeNewTrade) {
@@ -1392,6 +2584,7 @@ class TradeSlotManager {
             sym,
             MarketConfig.india,
             rewardRisk: config.defaultRiskReward,
+            tradingConfig: config,
           );
           updateLiveTick(cand.symbol, cand.currentPrice);
           if (cand.isTriggered && canTakeNewTrade) {
@@ -1419,6 +2612,8 @@ class TradeSlotManager {
               stopLoss: cand.stopLoss,
               targetPrice: cand.targetPrice,
               trailingJump: cand.trailingSlJump,
+              // m9: keep gate/risk sizing budget consistent with the sizing above.
+              capitalBudget: MarketConfig.india.defaultBudget,
             );
             return;
           }
@@ -1435,6 +2630,7 @@ class TradeSlotManager {
     _activeMonitorTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
       final istNow = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final istTimeStr = DateFormat('HH:mm').format(istNow);
+      _resetEnhancementDailyStateIfNeeded(DateFormat('yyyy-MM-dd').format(istNow));
 
       // Pro Soundboard: Indian Market 09:15 Opening Bell
       if (istTimeStr == '09:15' && !AlertService.openingBellPlayedToday) {
@@ -1449,13 +2645,86 @@ class TradeSlotManager {
         return;
       }
 
-      // Strictly enforce India NSE / NFO mandatory square-off (default 15:15 IST)
-      if (istTimeStr.compareTo(config.squareOffCutoff) >= 0) {
-        final toClose = List<ActiveTrade>.from(activeTrades.where((t) => t.isActive));
-        for (final t in toClose) {
-          await emergencySquareOff(t);
+      // Phase-0 proactive self square-off ahead of the CAS/broker cutoffs (default 15:05).
+      // The hard config.squareOffCutoff block below stays the absolute invariant/backstop.
+      final selfSquareOffTime = config.enhancements.selfSquareOffTime;
+      if (!_selfSquareOffTriggered &&
+          selfSquareOffTime.isNotEmpty &&
+          istTimeStr.compareTo(selfSquareOffTime) >= 0 &&
+          istTimeStr.compareTo(config.squareOffCutoff) < 0) {
+        _selfSquareOffTriggered = true;
+        if (_squareOffInFlight) return; // M6: never overlap square-off sweeps
+        _squareOffInFlight = true;
+        try {
+          final toClose = List<ActiveTrade>.from(activeTrades.where((t) => t.isActive));
+          var closed = 0;
+          var failed = 0;
+          for (final t in toClose) {
+            if (await emergencySquareOff(t)) {
+              closed++;
+            } else {
+              failed++;
+            }
+          }
+          final nowWall = DateTime.now();
+          final lastNotice = _selfSquareOffNoticeAt;
+          final shouldNotify = failed == 0 ||
+              lastNotice == null ||
+              nowWall.difference(lastNotice) >= _exitAlertThrottle;
+          if (shouldNotify) {
+            _selfSquareOffNoticeAt = nowWall;
+            await AlertService.sendNotification(
+              title: '🕒 SELF SQUARE-OFF',
+              message: failed > 0
+                  ? 'Self square-off: $closed closed at $istTimeStr, $failed unconfirmed and still monitored with broker stops in force (CAS/broker cutoff 15:10/15:20). Retrying automatically.'
+                  : 'Self square-off: positions closed at $istTimeStr (CAS/broker cutoff 15:10/15:20)',
+              force: true,
+            );
+          }
+          if (failed > 0) {
+            // B3: keep retrying the unconfirmed positions on later monitor ticks
+            // (per-trade 12 s throttle + 60 s notice throttle prevent hot loops).
+            _selfSquareOffTriggered = false;
+          }
+        } finally {
+          _squareOffInFlight = false;
         }
         return;
+      }
+
+      // Strictly enforce India NSE / NFO mandatory square-off (default 15:15 IST)
+      if (istTimeStr.compareTo(config.squareOffCutoff) >= 0) {
+        if (_squareOffInFlight) return; // M6: never overlap square-off sweeps
+        _squareOffInFlight = true;
+        try {
+          final toClose = List<ActiveTrade>.from(activeTrades.where((t) => t.isActive));
+          for (final t in toClose) {
+            // Unconfirmed exits stay in activeTrades and are retried on later ticks
+            // (per-trade 12 s throttle); the broker protective stop remains in force.
+            await emergencySquareOff(t);
+          }
+        } finally {
+          _squareOffInFlight = false;
+        }
+        return;
+      }
+
+      // Phase-2 watchdog: alert (max once per 60 s) when the smart-stream feed is
+      // stale. NEVER auto-flatten here — the REST poller below keeps monitoring and
+      // the hard square-off invariant above is untouched. No audio alarm loops.
+      if (config.enhancements.enableSessionWatchdog &&
+          SmartStreamService.lastTickAt != null &&
+          SmartStreamService.isTickStale(config.enhancements.tickStalenessMs)) {
+        final nowWall = DateTime.now();
+        final lastAlert = _lastStaleFeedAlertAt;
+        if (lastAlert == null || nowWall.difference(lastAlert) >= const Duration(seconds: 60)) {
+          _lastStaleFeedAlertAt = nowWall;
+          final staleSeconds = nowWall.difference(SmartStreamService.lastTickAt!).inSeconds;
+          await AlertService.sendNotification(
+            title: '⚠️ STALE FEED',
+            message: 'No market tick for ${staleSeconds}s. Positions are still monitored via the REST poller; automatic flattening is intentionally suppressed.',
+          );
+        }
       }
 
       if (_isPollingLivePrices) return;
@@ -1483,7 +2752,7 @@ class TradeSlotManager {
           if (t.isOptionTrade) {
             final isBankNifty = t.tradingSymbol.startsWith('BANKNIFTY');
             final ticker = isBankNifty ? '%5ENSEBANK' : '%5ENSEI';
-            final liveSpot = await TradingEngine.fetchLivePrice(ticker);
+            final liveSpot = await TradingEngine.fetchLivePrice(ticker, config: config);
             if (liveSpot != null && liveSpot > 0) {
               final optionPrice = OptionChainService.calculateOptionLivePrice(
                 entryPrice: t.entryPrice,
@@ -1494,7 +2763,7 @@ class TradeSlotManager {
               updateLiveTick(t.ticker, optionPrice);
             }
           } else {
-            final livePrice = await TradingEngine.fetchLivePrice(t.ticker);
+            final livePrice = await TradingEngine.fetchLivePrice(t.ticker, config: config);
             if (livePrice != null && livePrice > 0) {
               updateLiveTick(t.ticker, livePrice);
             }

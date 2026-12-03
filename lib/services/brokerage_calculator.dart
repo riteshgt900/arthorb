@@ -120,8 +120,10 @@ class BrokerageCalculator {
 
   /// Calculate exact Indian Index Options charges (NFO segment) for Angel One
   /// - Brokerage: Flat ₹20 per executed order (Buy + Sell = ₹40 flat round trip)
-  /// - STT (Securities Transaction Tax): 0.10% on sell turnover (premium value)
-  /// - Exchange Transaction Charges (NSE F&O Options): 0.0505% on total turnover
+  /// - STT (Securities Transaction Tax): 0.15% on sell turnover (premium value)
+  ///   — effective 1-Apr-2026 (raised from 0.10%)
+  /// - Exchange Transaction Charges (NSE F&O Options): 0.03553% on total turnover
+  ///   — effective 1-Mar-2026 (NSE circular FA73061; was 0.0505%)
   /// - SEBI Turnover Fee: ₹10 per crore (0.0001% of turnover)
   /// - Stamp Duty: 0.003% on buy turnover
   /// - GST: 18% on (Brokerage + Exchange Charges + SEBI Turnover Fee)
@@ -154,11 +156,12 @@ class BrokerageCalculator {
     // 1. Brokerage: Flat ₹20 per executed order (₹40 round trip)
     const double brokerage = 40.0;
 
-    // 2. STT: 0.10% on sell premium turnover
-    final double stt = sellTurnover * 0.0010;
+    // 2. STT: 0.15% on sell premium turnover (effective 1-Apr-2026)
+    final double stt = sellTurnover * 0.0015;
 
-    // 3. Exchange Turnover Charge: 0.0505% of total premium turnover
-    final double exchangeCharges = totalTurnover * 0.000505;
+    // 3. Exchange Turnover Charge: 0.03553% of total premium turnover
+    //    (NSE FA73061, effective 1-Mar-2026)
+    final double exchangeCharges = totalTurnover * 0.0003553;
 
     // 4. SEBI Turnover Fee: ₹10 per crore (0.0001%)
     final double sebiCharges = totalTurnover * 0.000001;
